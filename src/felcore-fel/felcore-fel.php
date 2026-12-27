@@ -8,6 +8,7 @@
  * Requires PHP: 7.4
  * Requires Plugins: woocommerce
  * WC requires at least: 9.1
+ * WC tested up to: 11.4
  * Author: FELCORE SOLUTIONS
  * Author URI: https://apifelcore.com
  * License: GPL-2.0-or-later
@@ -19,7 +20,7 @@ defined('ABSPATH') || exit;
 define('FELCORE_FEL_VERSION', '0.4.0');
 defined('FELCORE_FEL_URL') || define('FELCORE_FEL_URL', 'https://apifelcore.com/api');
 
-foreach (array('api', 'conexion', 'documentos', 'pedido', 'cuadre', 'comprador', 'correo', 'cuenta', 'reportes', 'facturas', 'ajustes', 'panel', 'pos') as $felcore_archivo) {
+foreach (array('api', 'conexion', 'registro', 'documentos', 'pedido', 'cuadre', 'comprador', 'correo', 'cuenta', 'reportes', 'facturas', 'ajustes', 'panel', 'pos') as $felcore_archivo) {
     require_once __DIR__ . '/includes/' . $felcore_archivo . '.php';
 }
 unset($felcore_archivo);

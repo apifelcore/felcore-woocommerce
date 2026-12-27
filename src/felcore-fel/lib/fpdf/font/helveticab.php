@@ -1,4 +1,6 @@
 <?php
+// phpcs:disable -- biblioteca de terceros.
+defined('ABSPATH') || exit;
 $type = 'Core';
 $name = 'Helvetica-Bold';
 $up = -100;

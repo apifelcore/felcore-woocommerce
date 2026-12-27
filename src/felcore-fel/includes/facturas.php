@@ -89,8 +89,8 @@ class Felcore_Facturas
             public function get_columns()
             {
                 return array(
-                    'fecha' => esc_html__('Fecha', 'felcore-fel'),
                     'pedido' => esc_html__('Pedido', 'felcore-fel'),
+                    'fecha' => esc_html__('Fecha', 'felcore-fel'),
                     'documento' => esc_html__('Documento', 'felcore-fel'),
                     'receptor' => esc_html__('Receptor', 'felcore-fel'),
                     'total' => esc_html__('Total', 'felcore-fel'),

@@ -1,4 +1,6 @@
 <?php
+// phpcs:disable -- biblioteca de terceros.
+defined('ABSPATH') || exit;
 /*******************************************************************************
 * FPDF (clase renombrada a Felcore_FPDF para no chocar con otros plugins)
 * FPDF                                                                         *

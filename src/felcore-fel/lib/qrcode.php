@@ -18,6 +18,8 @@
 
 // Modificado: espacio de nombres propio para no chocar con otros plugins.
 namespace Felcore\Qr;
+// phpcs:disable -- biblioteca de terceros.
+defined('ABSPATH') || exit;
 
 //---------------------------------------------------------------
 // QRCode

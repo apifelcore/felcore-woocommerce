@@ -3,6 +3,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+
 class Felcore_Pedido
 {
     const NIT = '_felcore_nit';

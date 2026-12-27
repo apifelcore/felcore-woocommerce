@@ -20,6 +20,7 @@
         if (!aviso) {
             aviso = document.createElement('p');
             aviso.id = 'felcore-nombre-sat';
+            aviso.style.cssText = 'font-size: 0.875em; margin: 0;';
             aviso.setAttribute('role', 'status');
         }
         if (contenedor.nextElementSibling !== aviso) {

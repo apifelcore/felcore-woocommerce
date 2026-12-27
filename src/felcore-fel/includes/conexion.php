@@ -3,6 +3,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+
 class Felcore_Conexion
 {
     const OPCION = 'felcore_conexion';
@@ -60,7 +62,8 @@ class Felcore_Conexion
         $d = self::datos();
         $token = self::descifrar($d['token']);
         if (!$token) {
-            throw new Felcore_Error(__('Conecte la tienda con FELCORE.', 'felcore-fel'), 401, false, null, false);
+            // Si cambian las claves de wp-config.php, el token guardado ya no se puede leer.
+            throw new Felcore_Error($d['tipo'] ? __('Cambiaron las claves de seguridad de WordPress. Desconecte la tienda y vuelva a conectarla con FELCORE.', 'felcore-fel') : __('Conecte la tienda con FELCORE.', 'felcore-fel'), 401, false, null, false);
         }
         if (self::es_copia()) {
             throw new Felcore_Error(__('La tienda cambió de dominio. Vuelva a conectarla con FELCORE.', 'felcore-fel'), 401, false, null, false);
@@ -172,6 +175,12 @@ class Felcore_Conexion
     public static function nombre_guardado($nit)
     {
         return (string) get_transient('felcore_nombre_' . $nit);
+    }
+
+    /** Ya se sabe el nombre, o que no existe: preguntar de nuevo no gasta una solicitud. */
+    public static function consultado($nit)
+    {
+        return '' !== self::nombre_guardado($nit) || get_transient('felcore_sin_nombre_' . $nit);
     }
 
     /** Por token FELCORE no informa el saldo; con cuenta se consulta sin gastar solicitudes. */

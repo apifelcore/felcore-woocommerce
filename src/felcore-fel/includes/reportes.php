@@ -3,6 +3,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabla propia: su nombre es el prefijo más una constante y los valores pasan por prepare().
+
 class Felcore_Reportes
 {
     /** Guatemala es UTC-6 todo el año. */

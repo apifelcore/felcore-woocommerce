@@ -3,6 +3,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+
 class Felcore_Correo
 {
     const ACCION = 'felcore_enviar_factura';
@@ -67,6 +69,9 @@ class Felcore_Correo
             /* translators: %s: correo del comprador */
             $pedido->add_order_note(sprintf(__('Factura FEL enviada a %s.', 'felcore-fel'), $pedido->get_billing_email()));
         } catch (\Throwable $e) {
+            if (!$e instanceof Felcore_Error) {
+                wc_get_logger()->error($e->getMessage(), array('source' => 'felcore-fel'));
+            }
             // Un reenvío que falla no borra que ya se había enviado.
             if (!$d->correo_enviado) {
                 Felcore_Documentos::anotar_correo($d->id, false);

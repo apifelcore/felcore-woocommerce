@@ -8,6 +8,9 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- tabla propia: su nombre es el prefijo más una constante y los valores pasan por prepare().
+
 class Felcore_Documentos
 {
     const MAX_INTENTOS = 3;

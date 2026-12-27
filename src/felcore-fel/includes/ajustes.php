@@ -3,6 +3,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+
 class Felcore_Ajustes
 {
     const PAGINA = 'felcore-fel';
@@ -14,6 +16,9 @@ class Felcore_Ajustes
         }, 60);
         add_action('admin_post_felcore_ajustes', array(__CLASS__, 'recibir'));
         add_action('admin_notices', array(__CLASS__, 'avisos'));
+        add_action('admin_init', function () {
+            wp_add_privacy_policy_content('FELCORE FEL Guatemala', '<p>' . esc_html__('Para emitir la factura electrónica (FEL) que exige la SAT de Guatemala, enviamos a FELCORE SOLUTIONS su NIT, CUI o pasaporte, su nombre y dirección, y el detalle de su compra.', 'felcore-fel') . ' <a href="https://apifelcore.com/privacidad">' . esc_html__('Política de privacidad de FELCORE', 'felcore-fel') . '</a></p>');
+        });
     }
 
     public static function url()
@@ -56,6 +61,35 @@ class Felcore_Ajustes
                     self::exigir_aceptacion();
                     // La contraseña se envía tal cual: sanearla podría alterarla.
                     Felcore_Conexion::entrar($texto('correo'), isset($_POST['contrasena']) ? (string) wp_unslash($_POST['contrasena']) : '');
+                    break;
+                case 'codigo':
+                    self::exigir_aceptacion();
+                    Felcore_Registro::pedir_codigo($texto('correo'));
+                    self::avisar(__('Le enviamos un código de 6 dígitos a su correo.', 'felcore-fel'), 'success');
+                    break;
+                case 'reenviar':
+                    Felcore_Registro::pedir_codigo(Felcore_Registro::exigir()['correo']);
+                    self::avisar(__('Le enviamos otro código a su correo.', 'felcore-fel'), 'success');
+                    break;
+                case 'verificar':
+                    Felcore_Registro::verificar($texto('codigo'));
+                    break;
+                case 'registrar':
+                    // Las contraseñas se envían tal cual: sanearlas podría alterarlas.
+                    $secreto = function ($campo) {
+                        return isset($_POST[$campo]) ? (string) wp_unslash($_POST[$campo]) : '';
+                    };
+                    if ($secreto('contrasena') !== $secreto('contrasena2')) {
+                        throw new Felcore_Error(__('Las contraseñas no coinciden.', 'felcore-fel'));
+                    }
+                    Felcore_Registro::completar(array(
+                        'contrasena' => $secreto('contrasena'), 'nit' => $texto('nit'), 'telefono' => $texto('telefono'), 'permisos' => $texto('permisos'),
+                        'password_fel' => $secreto('password_fel'), 'password_sat' => $secreto('password_sat'), 'codigo_2fa' => $texto('codigo_2fa'),
+                    ));
+                    self::avisar(__('Cuenta creada y tienda conectada con el plan FREE. Revise los ajustes y active la facturación.', 'felcore-fel'), 'success');
+                    break;
+                case 'cancelar_registro':
+                    Felcore_Registro::cancelar();
                     break;
                 case 'elegir':
                     Felcore_Conexion::elegir($texto('cliente'));
@@ -105,7 +139,9 @@ class Felcore_Ajustes
         } catch (Felcore_Error $e) {
             self::avisar($e->getMessage());
         }
-        wp_safe_redirect(self::url());
+        $modo = isset($e) && 'cuenta_creada' === $e->codigo ? 'cuenta' : $texto('modo');
+        // Tras un error se vuelve a la misma pestaña.
+        wp_safe_redirect(in_array($modo, array('registro', 'cuenta', 'token'), true) ? add_query_arg('modo', $modo, self::url()) : self::url());
         exit;
     }
 
@@ -137,45 +173,222 @@ class Felcore_Ajustes
         wp_nonce_field('felcore_ajustes');
     }
 
-    private static function campo($id, $etiqueta, $tipo = 'text', $extra = '')
+    private static function abrir_modo($operacion, $modo = 'registro')
+    {
+        // Puede haber varios formularios en el mismo paso. Evite repetir el id de wp_nonce_field().
+        printf('<form method="post" action="%s">', esc_url(admin_url('admin-post.php')));
+        echo '<input type="hidden" name="action" value="felcore_ajustes">';
+        printf('<input type="hidden" name="operacion" value="%s">', esc_attr($operacion));
+        printf('<input type="hidden" name="modo" value="%s">', esc_attr($modo));
+        printf('<input type="hidden" name="_wpnonce" value="%s">', esc_attr(wp_create_nonce('felcore_ajustes')));
+        wp_referer_field();
+    }
+
+    private static function campo($id, $etiqueta, $tipo = 'text', $atributos = array(), $ayuda = '', $obligatorio = true)
     {
         printf(
-            '<tr><th scope="row"><label for="felcore_%1$s">%2$s</label></th><td><input type="%3$s" id="felcore_%1$s" name="%1$s" class="regular-text" required %4$s></td></tr>',
+            '<tr><th scope="row"><label for="felcore_%1$s">%2$s</label></th><td><input type="%3$s" id="felcore_%1$s" name="%1$s" class="regular-text"%4$s',
             esc_attr($id),
             esc_html($etiqueta),
             esc_attr($tipo),
-            $extra // Atributos fijos definidos en este archivo.
+            $obligatorio ? ' required' : ''
         );
+        if ($ayuda) {
+            $atributos['aria-describedby'] = 'felcore_ayuda_' . $id;
+        }
+        foreach ($atributos as $nombre => $valor) {
+            printf(' %s="%s"', esc_attr($nombre), esc_attr($valor));
+        }
+        echo '>';
+        if ($ayuda) {
+            printf('<p class="description" id="felcore_ayuda_%s">%s</p>', esc_attr($id), esc_html($ayuda));
+        }
+        echo '</td></tr>';
     }
 
     private static function aceptacion($id)
     {
         printf(
-            '<p><label for="%1$s"><input type="checkbox" id="%1$s" name="acepta" value="1" required> %2$s</label></p>',
+            '<p><label for="%1$s"><input type="checkbox" id="%1$s" name="acepta" value="1" required> %2$s</label> <a href="%3$s" target="_blank" rel="noopener">%4$s</a> · <a href="%5$s" target="_blank" rel="noopener">%6$s</a></p>',
             esc_attr($id),
-            esc_html__('Acepto enviar a FELCORE los datos de mis facturas y compradores para certificarlas ante la SAT.', 'felcore-fel')
+            esc_html__('Acepto enviar a FELCORE los datos de mis facturas y compradores para certificarlas ante la SAT.', 'felcore-fel'),
+            esc_url('https://apifelcore.com/terminos'),
+            esc_html__('Términos y condiciones', 'felcore-fel'),
+            esc_url('https://apifelcore.com/privacidad'),
+            esc_html__('Política de privacidad', 'felcore-fel')
         );
     }
 
     private static function sin_conexion()
     {
-        echo '<h2>' . esc_html__('Conectar con mi cuenta de FELCORE', 'felcore-fel') . '</h2>';
-        self::abrir('entrar');
+        $modos = array(
+            'registro' => __('Crear cuenta', 'felcore-fel'),
+            'cuenta' => __('Ya tengo cuenta', 'felcore-fel'),
+            'token' => __('Token de API o pruebas', 'felcore-fel'),
+        );
+        $modo = isset($_GET['modo']) ? sanitize_key(wp_unslash($_GET['modo'])) : '';
+        if (!isset($modos[$modo])) {
+            $modo = 'registro';
+        }
+        echo '<nav class="nav-tab-wrapper" aria-label="' . esc_attr__('Conexión con FELCORE', 'felcore-fel') . '">';
+        foreach ($modos as $valor => $nombre) {
+            printf(
+                '<a href="%s" class="nav-tab%s"%s>%s</a>',
+                esc_url(add_query_arg('modo', $valor, self::url())),
+                $modo === $valor ? ' nav-tab-active' : '',
+                $modo === $valor ? ' aria-current="page"' : '',
+                esc_html($nombre)
+            );
+        }
+        echo '</nav>';
+
+        if ('registro' === $modo) {
+            self::registro();
+            return;
+        }
+        if ('cuenta' === $modo) {
+            echo '<h2>' . esc_html__('Conectar con mi cuenta de FELCORE', 'felcore-fel') . '</h2>';
+            self::abrir_modo('entrar', $modo);
+            echo '<table class="form-table" role="presentation">';
+            self::campo('correo', __('Correo', 'felcore-fel'), 'email', array('autocomplete' => 'username'));
+            self::campo('contrasena', __('Contraseña', 'felcore-fel'), 'password', array('autocomplete' => 'current-password'));
+            echo '</table>';
+            self::aceptacion('felcore_acepta_cuenta');
+            submit_button(__('Continuar', 'felcore-fel'));
+            echo '</form>';
+            return;
+        }
+        echo '<h2>' . esc_html__('Conectar con un token de API o de pruebas', 'felcore-fel') . '</h2>';
+        self::abrir_modo('token', $modo);
         echo '<table class="form-table" role="presentation">';
-        self::campo('correo', __('Correo', 'felcore-fel'), 'email', 'autocomplete="username"');
-        self::campo('contrasena', __('Contraseña', 'felcore-fel'), 'password', 'autocomplete="current-password"');
-        echo '</table>';
-        self::aceptacion('felcore_acepta_cuenta');
-        submit_button(__('Continuar', 'felcore-fel'));
-        echo '</form><hr><h2>' . esc_html__('Conectar con un token de API o de pruebas', 'felcore-fel') . '</h2>';
-        self::abrir('token');
-        echo '<table class="form-table" role="presentation">';
-        self::campo('token', __('Token', 'felcore-fel'), 'password', 'autocomplete="off"');
+        self::campo('token', __('Token', 'felcore-fel'), 'password', array('autocomplete' => 'off'));
         self::campo('nit', __('NIT del emisor', 'felcore-fel'));
         echo '</table><p><label for="felcore_sandbox"><input type="checkbox" id="felcore_sandbox" name="sandbox" value="1"> ' . esc_html__('Es un token de pruebas: las facturas son simuladas y no llegan a la SAT.', 'felcore-fel') . '</label></p>';
         self::aceptacion('felcore_acepta_token');
         submit_button(__('Conectar', 'felcore-fel'), 'secondary');
         echo '</form>';
+    }
+
+    private static function registro()
+    {
+        $d = Felcore_Registro::datos();
+        if (!$d) {
+            echo '<p>' . esc_html__('Cree su cuenta de FELCORE sin salir de WordPress. Incluye un plan gratuito para empezar.', 'felcore-fel') . '</p>';
+            self::abrir_modo('codigo');
+            echo '<table class="form-table" role="presentation">';
+            self::campo('correo', __('Correo', 'felcore-fel'), 'email', array('autocomplete' => 'email'));
+            echo '</table>';
+            self::aceptacion('felcore_acepta_registro');
+            submit_button(__('Enviar código', 'felcore-fel'));
+            echo '</form>';
+            return;
+        }
+        if (Felcore_Registro::en_curso()) {
+            echo '<div class="notice notice-info inline"><p>' . esc_html__('Estamos registrando su cuenta en la SAT. Puede tardar hasta 2 minutos.', 'felcore-fel') . ' ';
+            printf('<a href="%s">%s</a></p></div>', esc_url(add_query_arg('modo', 'registro', self::url())), esc_html__('Actualizar', 'felcore-fel'));
+            wp_print_inline_script_tag('setTimeout(function () { location.reload(); }, 10000);');
+            return;
+        }
+        if (empty($d['verificado'])) {
+            echo '<h2>' . esc_html__('Paso 2 de 3', 'felcore-fel') . '</h2>';
+            self::abrir_modo('verificar');
+            echo '<table class="form-table" role="presentation" style="overflow-wrap:anywhere">';
+            self::campo('codigo', __('Código de verificación', 'felcore-fel'), 'text', array(
+                'inputmode' => 'numeric', 'autocomplete' => 'one-time-code', 'maxlength' => 6, 'pattern' => '[0-9]{6}',
+            ), sprintf(
+                /* translators: %s: correo del comerciante. */
+                __('Escriba el código de 6 dígitos que enviamos a %s.', 'felcore-fel'), $d['correo']
+            ));
+            echo '</table>';
+            submit_button(__('Verificar', 'felcore-fel'));
+            echo '</form>';
+            self::abrir_modo('reenviar');
+            submit_button(__('Enviar otro código', 'felcore-fel'), 'secondary', 'felcore_reenviar');
+            echo '</form>';
+        } else {
+            self::datos_registro($d);
+        }
+        self::abrir_modo('cancelar_registro');
+        submit_button(__('Usar otro correo', 'felcore-fel'), 'secondary', 'felcore_cancelar_registro');
+        echo '</form>';
+    }
+
+    private static function datos_registro($d)
+    {
+        echo '<h2>' . esc_html__('Paso 3 de 3', 'felcore-fel') . '</h2>';
+        self::abrir_modo('registrar');
+        echo '<h3>' . esc_html__('Su cuenta', 'felcore-fel') . '</h3><table class="form-table" role="presentation">';
+        printf('<tr><th scope="row">%s</th><td style="overflow-wrap:anywhere">%s</td></tr>', esc_html__('Correo', 'felcore-fel'), esc_html($d['correo']));
+        $clave = array('autocomplete' => 'new-password', 'minlength' => 10, 'maxlength' => 72);
+        self::campo('contrasena', __('Contraseña de FELCORE', 'felcore-fel'), 'password', $clave, __('Mínimo 10 caracteres, con letras y números. No use su contraseña de la SAT.', 'felcore-fel'));
+        self::campo('contrasena2', __('Repita la contraseña', 'felcore-fel'), 'password', $clave);
+        echo '</table><h3>' . esc_html__('Datos del emisor', 'felcore-fel') . '</h3><table class="form-table" role="presentation">';
+        self::campo('nit', __('NIT del emisor', 'felcore-fel'), 'text', array('value' => $d['nit'] ?? ''));
+        self::campo('telefono', __('Teléfono', 'felcore-fel'), 'tel', array(
+            'value' => $d['telefono'] ?? '', 'inputmode' => 'numeric', 'maxlength' => 8, 'pattern' => '[0-9]{8}',
+        ), __('Escriba los 8 dígitos sin espacios.', 'felcore-fel'));
+        self::campo('password_fel', __('Contraseña de firma FEL', 'felcore-fel'), 'password', array('autocomplete' => 'off'));
+        echo '</table>';
+        self::permisos_sat($d);
+        submit_button(__('Crear cuenta y conectar', 'felcore-fel'), 'primary', 'felcore_registrar');
+        echo '<p role="status" id="felcore_estado"><span hidden>' . esc_html__('Registrando en la SAT. Puede tardar hasta 2 minutos; no cierre esta página.', 'felcore-fel') . '</span></p></form>';
+        wp_print_inline_script_tag(<<<'JS'
+(function () {
+    const boton = document.getElementById('felcore_registrar');
+    const automatico = document.getElementById('felcore_automatico');
+    function mostrar() {
+        const campos = document.getElementById('felcore_acceso_sat');
+        campos.hidden = campos.disabled = !automatico.checked;
+        boton.form.elements.password_sat.required = automatico.checked;
+        document.getElementById('felcore_instrucciones').hidden = automatico.checked;
+    }
+    boton.form.elements.permisos.forEach(radio => radio.addEventListener('change', mostrar));
+    mostrar();
+    boton.form.addEventListener('submit', function () {
+        setTimeout(function () {
+            boton.disabled = true;
+            document.querySelector('#felcore_estado span').hidden = false;
+        }, 0);
+    });
+})();
+JS
+        );
+    }
+
+    private static function permisos_sat($d)
+    {
+        $manual = 'manual' === ($d['permisos'] ?? '');
+        echo '<h3 id="felcore_permisos">' . esc_html__('Permisos en la SAT', 'felcore-fel') . '</h3><fieldset aria-labelledby="felcore_permisos">';
+        printf(
+            '<p><label for="felcore_automatico"><input type="radio" name="permisos" id="felcore_automatico" value="automatico" aria-controls="felcore_acceso_sat" aria-describedby="felcore_ayuda_sat" %s> %s</label></p>',
+            checked(!$manual, true, false), esc_html__('Automático', 'felcore-fel')
+        );
+        printf(
+            '<p><label for="felcore_manual"><input type="radio" name="permisos" id="felcore_manual" value="manual" aria-controls="felcore_instrucciones" %s> %s</label></p></fieldset>',
+            checked($manual, true, false), esc_html__('Manual', 'felcore-fel')
+        );
+        echo '<fieldset id="felcore_acceso_sat"' . ($manual ? ' hidden disabled' : '') . '>';
+        echo '<p id="felcore_ayuda_sat">' . esc_html__('FELCORE entra una vez a Agencia Virtual, asigna los permisos OPERADOR-FEL y CONSULTA-FEL a FELCORE SOLUTIONS y los acepta. La contraseña y el código no se guardan.', 'felcore-fel') . '</p>';
+        echo '<table class="form-table" role="presentation">';
+        self::campo('password_sat', __('Contraseña de Agencia Virtual SAT', 'felcore-fel'), 'password', array('autocomplete' => 'off'), '', !$manual);
+        self::campo('codigo_2fa', __('Código de doble factor (2FA) (opcional)', 'felcore-fel'), 'text', array(
+            'inputmode' => 'numeric', 'autocomplete' => 'one-time-code',
+        ), __('Solo si su cuenta de la SAT lo usa. Escríbalo justo antes de enviar.', 'felcore-fel'), false);
+        echo '</table></fieldset>';
+        echo '<ol id="felcore_instrucciones"' . ($manual ? '' : ' hidden') . '>';
+        echo '<li>' . esc_html__('Entre a Agencia Virtual y vaya a Permisos delegados > Asignar permisos.', 'felcore-fel') . '</li>';
+        echo '<li>';
+        if (!empty($d['delegado_nit'])) {
+            /* translators: %s: NIT de FELCORE SOLUTIONS. */
+            printf(esc_html__('Busque a FELCORE SOLUTIONS por su NIT %s y asígnele OPERADOR-FEL y CONSULTA-FEL.', 'felcore-fel'), esc_html($d['delegado_nit']));
+        } else {
+            printf(
+                /* translators: %s: enlace al sitio de soporte. */
+                esc_html__('Solicite el NIT de FELCORE SOLUTIONS a soporte en %s. Busque a FELCORE SOLUTIONS por ese NIT y asígnele OPERADOR-FEL y CONSULTA-FEL.', 'felcore-fel'),
+                '<a href="' . esc_url('https://apifelcore.com') . '" target="_blank" rel="noopener">apifelcore.com</a>'
+            );
+        }
+        echo '</li><li>' . esc_html__('Indique la vigencia desde hoy hasta dentro de 20 años y guarde los permisos.', 'felcore-fel') . '</li></ol>';
     }
 
     private static function emisores($clientes)

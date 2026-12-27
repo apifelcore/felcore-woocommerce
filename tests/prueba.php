@@ -768,7 +768,7 @@ confirmar($n, array('success' => true, 'data' => array('numero_autorizacion' => 
 $d->xml = $cambiaria;
 foreach (array('ticket', 'carta') as $formato) {
     $pdf = Felcore_Impresion::pdf($d, $formato);
-    comprobar("$formato de cambiaria", 1 === preg_match_all('#/Type /Page\b#', $pdf));
+    comprobar("$formato de cambiaria", ('carta' === $formato ? 2 : 1) === preg_match_all('#/Type /Page\b#', $pdf));
     if ($salida) {
         file_put_contents("$salida/cambiaria-$formato.pdf", $pdf);
     }
@@ -873,7 +873,65 @@ comprobar('filtra por estado, tipo y texto', 1 === Felcore_Reportes::contar(arra
 $csv = Felcore_Reportes::csv(array('mes' => '2026-12'));
 comprobar('CSV con tildes, notas en negativo y sin fórmulas', 0 === strpos($csv, "\xEF\xBB\xBF") && 7 === substr_count($csv, "\r\n") + 1 && false !== strpos($csv, '"-25.00"') && false !== strpos($csv, '"\'=HYPERLINK(""x"")"'));
 
+echo "Registro\n";
+$conexion = get_option('felcore_conexion');
+delete_option('felcore_conexion');
+$alta = array('contrasena' => 'mi-clave-2026', 'nit' => '1669394-9', 'telefono' => '5555-1234', 'permisos' => 'automatico', 'password_fel' => 'fel-secreta', 'password_sat' => 'sat-secreta', 'codigo_2fa' => '123 456');
+$completar = function ($cambios = array()) use ($alta) { return error_de(function () use ($alta, $cambios) { Felcore_Registro::completar($cambios + $alta); }); };
+comprobar('sin correo verificado no registra', '' !== $completar());
+responder(201, array('success' => true, 'data' => array('verificacion_id' => 'v-1')));
+Felcore_Registro::pedir_codigo('nueva@example.com');
+comprobar('con el código pendiente tampoco', '' !== $completar());
+responder(422, array('success' => false, 'error' => array('code' => 'otp_invalid', 'message' => 'El código no es correcto.')));
+comprobar('un código equivocado no verifica', 'El código no es correcto.' === error_de(function () { Felcore_Registro::verificar('000000'); }) && !Felcore_Registro::datos()['verificado']);
+responder(200, array('success' => true, 'data' => array('verificado' => true, 'delegado_nit' => '16693949')));
+Felcore_Registro::verificar(' 123 456 ');
+$antes = count($enviadas);
+comprobar('un NIT mal escrito no llega a la SAT', '' !== $completar(array('nit' => '16693948')) && $antes === count($enviadas));
+responder(504, array('success' => false));
+$completar();
+$clave = end($enviadas)['clave'];
+$datos = end($enviadas)['datos'];
+comprobar('envía los datos limpios', '16693949' === $datos['nit'] && '55551234' === $datos['telefono'] && '123456' === $datos['codigo_2fa'] && 'v-1' === $datos['verificacion_id']);
+responder(422, array('success' => false, 'error' => array('code' => 'sat_credentials_invalid', 'message' => 'Contraseña incorrecta')));
+$completar();
+comprobar('un resultado incierto se reanuda con la misma clave', $clave && $clave === end($enviadas)['clave']);
+$guardado = $wpdb->get_var("SELECT GROUP_CONCAT(option_value) FROM {$wpdb->options} WHERE option_name LIKE '%felcore%'");
+comprobar('no guarda ninguna contraseña', false === strpos($guardado, 'secreta') && false === strpos($guardado, 'mi-clave'));
+responder(201, array('success' => true, 'data' => array('cliente' => array('id' => 9), 'plan' => 'FREE')));
+responder(200, array('success' => true, 'data' => array('access_token' => 'CUENTA')));
+responder(200, array('success' => true, 'data' => array('clientes' => array(array('id' => 9, 'nombre' => 'Nueva', 'nit' => '16693949')), 'total' => 1)));
+responder(201, array('success' => true, 'data' => array('access_token' => 'TIENDA')));
+responder(204, '');
+responder(200, $cuenta());
+$desde = count($enviadas);
+comprobar('registra y conecta la tienda', '' === $completar(array('permisos' => 'manual')) && 'cuenta' === Felcore_Conexion::datos()['tipo'] && !Felcore_Registro::datos());
+comprobar('tras un rechazo usa otra clave; manual no envía la contraseña de la SAT', $clave !== $enviadas[$desde]['clave'] && !isset($enviadas[$desde]['datos']['password_sat']));
+comprobar('reenviar un código vencido pide empezar de nuevo', false !== strpos(error_de(function () { Felcore_Registro::exigir(); }), 'venció'));
+responder(201, array('success' => true, 'data' => array('verificacion_id' => 'v-2')));
+Felcore_Registro::pedir_codigo('otra@example.com');
+responder(200, array('success' => true, 'data' => array('verificado' => true)));
+Felcore_Registro::verificar('123456');
+responder(201, array('success' => true, 'data' => array('cliente' => array('id' => 9), 'plan' => 'FREE')));
+responder(503, array('success' => false));
+$codigo = null;
+try {
+    Felcore_Registro::completar(array('permisos' => 'manual') + $alta);
+} catch (Felcore_Error $e) {
+    $codigo = $e->codigo;
+}
+comprobar('si no logra conectar, avisa que la cuenta ya existe', 'cuenta_creada' === $codigo && !Felcore_Registro::datos());
+$rota = array('token' => 'ilegible') + Felcore_Conexion::datos();
+update_option('felcore_conexion', $rota);
+comprobar('con otras claves de WordPress pide reconectar', false !== strpos(error_de(array('Felcore_Conexion', 'actualizar')), 'claves de seguridad'));
+delete_option('felcore_conexion');
+ob_start();
+Felcore_Ajustes::pagina();
+comprobar('la pantalla ofrece crear cuenta', false !== strpos(ob_get_clean(), 'value="codigo"'));
+update_option('felcore_conexion', $conexion);
+
 echo "Pantallas\n";
+$fila(array('pedido_id' => $m->get_id(), 'autorizacion' => 'P-1', 'receptor' => 'CF'));
 wp_set_current_user(1);
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 ob_start();
@@ -883,6 +941,9 @@ Felcore_Facturas::pagina();
 $html = ob_get_clean();
 comprobar('ajustes y panel sin exponer el token', false !== strpos($html, 'felcore_activa') && false !== strpos($html, 'Anular factura') && false === strpos($html, 'PRUEBA'));
 comprobar('no quedaron respuestas sin usar', !$GLOBALS['cola']);
+foreach ($GLOBALS['cola'] as $sobra) {
+    echo $sobra['body'] . "\n";
+}
 
 echo $GLOBALS['fallos'] ? "\n{$GLOBALS['fallos']} fallas\n" : "\nTodo bien\n";
 exit($GLOBALS['fallos'] ? 1 : 0);

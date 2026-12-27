@@ -1,8 +1,8 @@
 === FELCORE FEL Guatemala for WooCommerce ===
-Contributors: felcore
+Contributors: felcoresolutions
 Tags: woocommerce, guatemala, fel, sat, factura electronica
 Requires at least: 6.6
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 0.4.0
 License: GPLv2 or later
@@ -14,6 +14,7 @@ Issue SAT Guatemala electronic invoices (FEL) from your WooCommerce orders.
 
 Issues the FEL electronic invoice required by SAT, the Guatemalan tax authority, for each WooCommerce order.
 
+* Create your FELCORE account from WordPress, with a free plan, or connect the one you already have.
 * Automatic invoicing when the order is paid, created or completed, or manual only.
 * NIT or CUI field in both the block checkout and the classic checkout.
 * Blocks final consumer (CF) sales from Q2,500.00, as SAT requires.
@@ -36,8 +37,9 @@ The plugin is free. Issuing invoices requires a FELCORE account and plan; there 
 
 == External services ==
 
-This plugin connects to the FELCORE API (https://apifelcore.com/api), which certifies the invoices with SAT Guatemala. Nothing is sent until a store administrator accepts it and connects the store.
+This plugin connects to the FELCORE API (https://apifelcore.com/api), which certifies the invoices with SAT Guatemala. Nothing is sent until a store administrator accepts it and creates or connects an account.
 
+* When creating an account from the plugin: the email, the new FELCORE password, the issuer NIT, the phone number and the FEL signing password. If the administrator chooses automatic SAT permissions, also the SAT online account (Agencia Virtual) password and its two-factor code, which FELCORE uses once to assign the permissions. The plugin does not store any of these passwords.
 * When connecting: the email and password of the FELCORE account, or an API token and the issuer NIT, and a random identifier of the installation. The password is not stored.
 * When issuing an invoice: the buyer's NIT or CUI, billing address, order number, and the products, quantities, prices and discounts.
 * For an export invoice: the buyer's passport or foreign ID, name, and shipping address and country, plus the exporter details from the settings.
@@ -50,22 +52,35 @@ The service is provided by FELCORE SOLUTIONS: [terms of service](https://apifelc
 == Installation ==
 
 1. Install and activate the plugin. WooCommerce must be active.
-2. Go to WooCommerce > FEL Guatemala and connect your FELCORE account.
+2. Go to WooCommerce > FEL Guatemala and create your FELCORE account, or connect the one you have.
 3. Choose the issuer, the establishment and when to issue, and activate invoicing.
 
 == Frequently Asked Questions ==
 
 = Do I need a FELCORE account? =
 
-Yes. FELCORE issues the invoices with SAT.
+Yes. FELCORE issues the invoices with SAT. You can create it from the plugin with your email, NIT and FEL signing password.
+
+= Can I try it without issuing real invoices? =
+
+Yes. Connect with a FELCORE test token: invoices are simulated and never reach SAT.
 
 = What happens to my invoices if I delete the plugin? =
 
 They remain valid at SAT, and the plugin keeps its invoice table in your database.
 
+== Screenshots ==
+
+1. Invoice list with monthly summary, filters and CSV.
+2. Invoice status, printing and cancellation in the order.
+3. Create a FELCORE account from the plugin.
+4. NIT and SAT name in the checkout.
+5. Web point of sale.
+
 == Changelog ==
 
 = 0.4.0 =
+* Create a FELCORE account from the plugin.
 * Invoice email with PDF, download from My account, invoice list, monthly summary and CSV.
 * Name registered at SAT at checkout, optional.
 * Invoices can be updated when the order products change.

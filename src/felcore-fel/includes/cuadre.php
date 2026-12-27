@@ -10,6 +10,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+
 class Felcore_Cuadre
 {
     public static function iniciar()

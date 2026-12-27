@@ -22,7 +22,8 @@ class Felcore_Cuenta
         add_action('woocommerce_order_details_after_order_table', array(__CLASS__, 'mostrar'));
         add_action('admin_post_felcore_mi_factura', array(__CLASS__, 'descargar'));
         add_action('admin_post_nopriv_felcore_mi_factura', function () {
-            auth_redirect();
+            wp_safe_redirect(wc_get_page_permalink('myaccount'));
+            exit;
         });
     }
 

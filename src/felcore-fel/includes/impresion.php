@@ -3,6 +3,8 @@
 
 defined('ABSPATH') || exit;
 
+// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- el mensaje se escapa donde se imprime.
+
 require_once dirname(__DIR__) . '/lib/fpdf/fpdf.php';
 require_once dirname(__DIR__) . '/lib/qrcode.php';
 

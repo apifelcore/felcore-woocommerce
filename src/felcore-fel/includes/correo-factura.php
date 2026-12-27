@@ -21,12 +21,12 @@ class Felcore_Correo_Factura extends WC_Email
 
     public function get_default_subject()
     {
-        return __('Tu factura del pedido {order_number} en {site_title}', 'felcore-fel');
+        return __('Su factura del pedido {order_number} en {site_title}', 'felcore-fel');
     }
 
     public function get_default_heading()
     {
-        return __('Tu factura electrónica', 'felcore-fel');
+        return __('Su factura electrónica', 'felcore-fel');
     }
 
     public function get_default_additional_content()
@@ -62,11 +62,11 @@ class Felcore_Correo_Factura extends WC_Email
         $d = $this->documento;
         return array(
             /* translators: 1: nombre del comprador, 2: número de pedido */
-            'texto' => sprintf(__('Hola %1$s, adjuntamos en PDF la factura electrónica (FEL) de tu pedido %2$s.', 'felcore-fel'), $this->object ? $this->object->get_billing_first_name() : '', $this->object ? $this->object->get_order_number() : ''),
+            'texto' => sprintf(__('Hola %1$s, adjuntamos en PDF la factura electrónica (FEL) de su pedido %2$s.', 'felcore-fel'), $this->object ? $this->object->get_billing_first_name() : '', $this->object ? $this->object->get_order_number() : ''),
             'filas' => array(
                 __('Serie y número', 'felcore-fel') => $d ? $d->serie . '-' . $d->numero : 'A-1',
                 __('Autorización', 'felcore-fel') => $d ? $d->autorizacion : '00000000-0000-0000-0000-000000000000',
-                __('NIT del receptor', 'felcore-fel') => $d ? $d->receptor : 'CF',
+                __('Identificación del receptor', 'felcore-fel') => $d ? $d->receptor : 'CF',
                 __('Total', 'felcore-fel') => 'Q' . number_format($d ? $d->total / 100 : 100, 2),
             ),
         );

@@ -138,7 +138,7 @@ class Felcore_Comprador
         if (WC()->cart->is_empty()) {
             return $responder(403, array('mensaje' => ''));
         }
-        if ('' === Felcore_Conexion::nombre_guardado($nit) && !self::permitir_consulta()) {
+        if (!Felcore_Conexion::consultado($nit) && !self::permitir_consulta()) {
             return $responder(429, array('mensaje' => ''));
         }
         try {
