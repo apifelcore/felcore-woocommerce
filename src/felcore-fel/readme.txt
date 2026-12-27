@@ -1,5 +1,5 @@
 === FELCORE FEL Guatemala for WooCommerce ===
-Contributors: felcoresolutions
+Contributors: apifelcore
 Tags: woocommerce, guatemala, fel, sat, factura electronica
 Requires at least: 6.6
 Tested up to: 7.2
