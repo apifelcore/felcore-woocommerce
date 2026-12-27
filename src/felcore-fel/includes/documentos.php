@@ -305,13 +305,24 @@ class Felcore_Documentos
             $r = Felcore_Conexion::llamar('POST', '/fel/descargar-xml', array(
                 'nit' => Felcore_Conexion::datos()['nit'], 'nit_receptor' => $d->receptor, 'numero_autorizacion' => $d->autorizacion,
             ), array('espera' => 60));
-            $xml = (string) ($r['data']['xml'] ?? '');
+            $xml = self::texto_xml($r['data']['xml'] ?? '');
         }
         if (!self::tipo_xml($xml)) {
             throw new Felcore_Error(__('FELCORE no devolvió el documento certificado.', 'felcore-fel'));
         }
         self::anotar($d->id, array('xml' => $xml));
         return $xml;
+    }
+
+    /** La API entrega el XML como texto, en base64 o como una lista JSON con un elemento. */
+    private static function texto_xml($valor)
+    {
+        $texto = trim((string) $valor);
+        if (0 === strpos($texto, '[')) {
+            $lista = json_decode($texto, true);
+            $texto = trim((string) (is_array($lista) ? ($lista[0] ?? '') : ''));
+        }
+        return 0 === strpos($texto, '<') || 0 === strpos($texto, "\xEF\xBB\xBF") ? $texto : (string) base64_decode($texto, true);
     }
 
     private static function tipo_xml($xml)
@@ -521,7 +532,7 @@ class Felcore_Documentos
     {
         $nota = 'NCRE' === $d->tipo;
         // Por token la emisión ya trae el XML; con cuenta se pide al imprimir.
-        $xml = (string) ($datos['xml'] ?? '');
+        $xml = self::texto_xml($datos['xml'] ?? '');
         $tipo = self::tipo_xml($xml);
         $paso = self::pasar($d->id, array('processing', 'uncertain'), 'issued', array(
             'xml' => $tipo ? $xml : '',

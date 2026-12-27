@@ -114,9 +114,15 @@ class Felcore_Conexion
         if (!$token || 'CF' === $nit) {
             throw new Felcore_Error(__('Ingrese el token y el NIT del emisor.', 'felcore-fel'));
         }
-        Felcore_Api::llamar('POST', '/fel/nombre-receptor', $token, array(
+        $r = Felcore_Api::llamar('POST', '/fel/nombre-receptor', $token, array(
             'nit' => $nit, 'nit_receptor' => $sandbox ? 'CF' : $nit,
         ), array('espera' => 60));
+        // El modo de prueba lo decide el token: FELCORE marca toda respuesta simulada.
+        if ((true === ($r['sandbox'] ?? null)) !== (bool) $sandbox) {
+            throw new Felcore_Error($sandbox
+                ? __('Este token emite facturas reales en la SAT. Desmarque la opción de token de pruebas.', 'felcore-fel')
+                : __('Es un token de pruebas: las facturas son simuladas. Marque la opción de token de pruebas.', 'felcore-fel'));
+        }
         self::guardar(array(
             'tipo' => 'token', 'token' => self::cifrar($token), 'sandbox' => (bool) $sandbox,
             'nit' => $nit, 'emisor' => get_bloginfo('name'), 'sitio' => self::sitio(),

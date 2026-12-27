@@ -204,7 +204,11 @@ remove_filter('home_url', $otro);
 
 echo "Conexión por token\n";
 delete_option('felcore_conexion');
-responder(200, array('success' => true, 'data' => array('nombre' => 'CF')));
+foreach (array(true, false) as $marcada) {
+    responder(200, array('success' => true, 'data' => array('nombre' => 'X')) + ($marcada ? array() : array('sandbox' => true)));
+    comprobar('rechaza un token ' . ($marcada ? 'real marcado como de pruebas' : 'de pruebas sin marcar'), '' !== error_de(function () use ($marcada) { Felcore_Conexion::usar_token('T', '16693949', $marcada); }) && !get_option('felcore_conexion'));
+}
+responder(200, array('success' => true, 'sandbox' => true, 'data' => array('nombre' => 'CF')));
 responder(200, array('success' => true, 'data' => array('establecimientos' => array(array('numero' => 1, 'nombre' => 'Central', 'direccion' => 'Ciudad')))));
 Felcore_Conexion::usar_token('PRUEBA', '16693949', true);
 comprobar('guarda los nombres de los establecimientos', array(1 => 'Central') === Felcore_Conexion::datos()['establecimientos']);
@@ -565,16 +569,19 @@ update_option('felcore_ajustes', $ajustes);
 
 echo "Reembolsos por token\n";
 delete_option('felcore_conexion');
-responder(200, array('success' => true, 'data' => array('nombre' => 'CF')));
+responder(200, array('success' => true, 'sandbox' => true, 'data' => array('nombre' => 'CF')));
 responder(200, array('success' => true, 'data' => array('establecimientos' => array(array('numero' => 1, 'nombre' => 'Central', 'direccion' => 'Ciudad')))));
 Felcore_Conexion::usar_token('PRUEBA', '16693949', true);
+$leer = new ReflectionMethod('Felcore_Documentos', 'texto_xml');
+$leer->setAccessible(true);
+comprobar('lee el XML como texto, base64 o lista JSON', array(dte(), dte(), dte(), '') === array_map(function ($v) use ($leer) { return $leer->invoke(null, $v); }, array(dte(), base64_encode(dte()), wp_json_encode(array(base64_encode(dte()))), 'no-es-xml')));
 foreach (array('FACT' => 'NCRE:pending', 'FPEQ' => 'FACT:annulling') as $tipo => $esperado) {
     $n = pedido(array(array('Camisa', 2, 200, 200)), '16693949');
     Felcore_Documentos::emitir($n);
     responder(200, array('success' => true, 'data' => array('numero_autorizacion' => wp_generate_uuid4(), 'serie' => 'B', 'numero' => '2', 'fecha_emision' => '05-set-2026 10:00:00')));
     Felcore_Documentos::procesar(ultimo($n)->id);
     reembolsar($n, 100, 1);
-    responder(200, array('success' => true, 'data' => array('xml' => dte($tipo))));
+    responder(200, array('success' => true, 'data' => array('xml' => wp_json_encode(array(base64_encode(dte($tipo)))))));
     cuadrar($n);
     comprobar($tipo . ' certificado decide nota o nueva factura', false !== strpos(estados($n), $esperado));
     if ('FACT' === $tipo) {
@@ -589,7 +596,7 @@ delete_transient('felcore_nombre_16693949');
 wp_set_current_user(1);
 delete_option('felcore_conexion');
 update_option('felcore_ajustes', array('momento' => 'manual') + $ajustes);
-responder(200, array('success' => true, 'data' => array('nombre' => 'CF')));
+responder(200, array('success' => true, 'sandbox' => true, 'data' => array('nombre' => 'CF')));
 responder(200, array('success' => true, 'data' => array('establecimientos' => array(array('numero' => 1, 'nombre' => 'Central', 'direccion' => 'Ciudad')))));
 Felcore_Conexion::usar_token('PRUEBA', '16693949', true);
 $pos = function ($metodo, $ruta, $datos = array()) {

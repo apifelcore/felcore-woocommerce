@@ -10,7 +10,7 @@ Plugin gratuito que emite la factura electrónica FEL de la SAT de Guatemala por
 - Emite la factura al pagarse, crearse o completarse el pedido, o manualmente.
 - Pide el NIT o CUI en el checkout de bloques y en el clásico, y lo exige desde Q2,500.00.
 - Muestra en el pedido el estado de la factura, con descarga del PDF y anulación.
-- Mantiene la factura igual que el pedido: nota de crédito por reembolso parcial y anulación al cancelar, marcar como fallido o reembolsar todo. Eliminar el pedido no la anula: lo avisa y se anula desde Facturas FEL. Con CF o pequeño contribuyente, que no admiten nota de crédito, anula y emite por lo que queda.
+- Mantiene la factura igual que el pedido: nota de crédito por reembolso parcial y anulación al cancelar, marcar como fallido o reembolsar todo. Si se factura al crear el pedido, marcarlo como fallido no la anula: el pago puede reintentarse. Eliminar el pedido no la anula: lo avisa y se anula desde Facturas FEL. Con CF o pequeño contribuyente, que no admiten nota de crédito, anula y emite por lo que queda.
 - Si la SAT no responde a tiempo, comprueba si la factura existe antes de enviarla otra vez.
 - Punto de venta web (WooCommerce > Punto de venta): productos de la tienda, lector de código de barras, NIT con nombre, efectivo con vuelto y factura al momento.
 - Imprime cada factura o nota de crédito en ticket de 80 mm y en carta.
