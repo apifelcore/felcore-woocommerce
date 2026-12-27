@@ -138,6 +138,41 @@ class Felcore_Conexion
         }
     }
 
+    /** Nombre registrado en la SAT. Cada consulta gasta una solicitud: se guarda un día. */
+    public static function nombre($nit)
+    {
+        $nombre = self::nombre_guardado($nit);
+        if ('' === $nombre) {
+            $d = self::datos();
+            $receptor = Felcore_Api::identificacion($nit);
+            $r = 'cuenta' === $d['tipo']
+                ? self::llamar('POST', self::RUTA . '/receptores/nombre', $receptor, array('espera' => 30))
+                : self::llamar('POST', '/fel/nombre-receptor', $receptor + array('nit' => $d['nit']), array('espera' => 30));
+            $nombre = trim((string) ($r['data']['nombre'] ?? ''));
+            if ('' === $nombre) {
+                throw new Felcore_Error(__('La SAT no encontró este NIT o CUI. Revise el número.', 'felcore-fel'), 404);
+            }
+            set_transient('felcore_nombre_' . $nit, $nombre, DAY_IN_SECONDS);
+        }
+        return $nombre;
+    }
+
+    public static function nombre_guardado($nit)
+    {
+        return (string) get_transient('felcore_nombre_' . $nit);
+    }
+
+    /** Por token FELCORE no informa el saldo; con cuenta se consulta sin gastar solicitudes. */
+    public static function exigir_saldo($solicitudes)
+    {
+        self::actualizar();
+        $d = self::datos();
+        if ('cuenta' === $d['tipo'] && (int) $d['disponibles'] < $solicitudes) {
+            /* translators: %d: cantidad de solicitudes */
+            throw new Felcore_Error(sprintf(__('Su plan de FELCORE no tiene las %d solicitudes necesarias para anular y emitir de nuevo.', 'felcore-fel'), $solicitudes));
+        }
+    }
+
     public static function desconectar()
     {
         if (Felcore_Documentos::en_curso()) {

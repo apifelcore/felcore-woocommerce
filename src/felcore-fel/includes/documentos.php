@@ -1,7 +1,7 @@
 <?php
 /**
  * Documentos FEL y su cola. Reglas que evitan duplicados:
- * - Clave única por pedido + seq; el siguiente seq solo existe si el anterior quedó anulado.
+ * - Clave única por pedido + seq. Una factura nueva solo existe si la anterior quedó anulada, y hay una nota de crédito por reembolso.
  * - Cada cambio de estado es condicional: solo un proceso puede ganar.
  * - Un resultado incierto nunca se reenvía sin comprobar antes que la SAT no emitió.
  */
@@ -11,6 +11,8 @@ defined('ABSPATH') || exit;
 class Felcore_Documentos
 {
     const MAX_INTENTOS = 3;
+
+    const EN_CURSO = array('pending', 'processing', 'uncertain', 'annulling');
 
     public static function estados()
     {
@@ -55,6 +57,8 @@ class Felcore_Documentos
             nombre_receptor varchar(255) NOT NULL DEFAULT '',
             total bigint(20) NOT NULL DEFAULT 0,
             cuerpo longtext NOT NULL,
+            reembolsos text NOT NULL,
+            xml longtext NOT NULL,
             clave char(36) NOT NULL DEFAULT '',
             intentos int(10) unsigned NOT NULL DEFAULT 0,
             sandbox tinyint(1) NOT NULL DEFAULT 0,
@@ -66,6 +70,8 @@ class Felcore_Documentos
             motivo_anulacion varchar(255) NOT NULL DEFAULT '',
             clave_anulacion char(36) NOT NULL DEFAULT '',
             anulacion_enviada tinyint(1) NOT NULL DEFAULT 0,
+            tras_anular varchar(10) NOT NULL DEFAULT '',
+            revision tinyint(1) NOT NULL DEFAULT 0,
             creado datetime NOT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY pedido_seq (pedido_id,seq),
@@ -100,53 +106,33 @@ class Felcore_Documentos
      */
     public static function emitir(WC_Order $pedido)
     {
-        global $wpdb;
         if (!Felcore_Conexion::lista()) {
             throw new Felcore_Error(__('La facturación FEL no está activa.', 'felcore-fel'));
         }
         $documentos = self::del_pedido($pedido->get_id());
-        $ultimo = $documentos ? $documentos[0] : null;
+        $ultimo = self::factura($pedido->get_id());
         if ($ultimo && !in_array($ultimo->estado, array('failed', 'annulled'), true)) {
             throw new Felcore_Error(__('El pedido ya tiene una factura vigente o en proceso.', 'felcore-fel'));
         }
 
         $error = '';
         $cuerpo = array();
+        // La misma lista para el detalle y para el registro: un reembolso que llegue después tendrá su propio cuadre.
+        $reembolsos = Felcore_Pedido::reembolsos($pedido);
         try {
-            $cuerpo = Felcore_Pedido::cuerpo($pedido);
+            $cuerpo = Felcore_Pedido::cuerpo($pedido, $reembolsos);
         } catch (Felcore_Error $e) {
             $error = $e->getMessage();
         }
         $valores = array(
             'receptor' => (string) ($cuerpo['nit_receptor'] ?? $cuerpo['cui_receptor'] ?? ''),
-            'total' => Felcore_Pedido::centavos($pedido->get_total()),
+            'total' => Felcore_Pedido::restante($pedido, $reembolsos),
             'cuerpo' => (string) wp_json_encode($cuerpo),
+            'reembolsos' => implode(',', array_keys($reembolsos)),
             'error' => $error,
-            'intentos' => 0,
-            // Tras un rechazo definitivo FELCORE exige otra clave; un resultado incierto conserva la suya.
-            'clave' => wp_generate_uuid4(),
-            'sandbox' => (int) Felcore_Conexion::datos()['sandbox'],
         );
-        $estado = $error ? 'failed' : 'pending';
-
-        if ($ultimo && 'failed' === $ultimo->estado) {
-            $id = (int) $ultimo->id;
-            $gano = self::pasar($id, array('failed'), $estado, $valores);
-        } else {
-            $ahora = current_time('mysql', true);
-            $columnas = array_merge($valores, array(
-                'pedido_id' => $pedido->get_id(), 'seq' => $ultimo ? $ultimo->seq + 1 : 0,
-                'estado' => $estado, 'estado_desde' => $ahora, 'creado' => $ahora,
-            ));
-            // INSERT IGNORE: si dos procesos llegan a la vez, la clave única deja pasar solo uno.
-            $gano = 1 === $wpdb->query($wpdb->prepare(
-                'INSERT IGNORE INTO ' . self::tabla() . ' (`' . implode('`,`', array_keys($columnas)) . '`) VALUES ('
-                . implode(',', array_fill(0, count($columnas), '%s')) . ')',
-                array_values($columnas)
-            ));
-            $id = (int) $wpdb->insert_id;
-        }
-        if (!$gano) {
+        $id = self::registrar($pedido->get_id(), $valores, $error ? 'failed' : 'pending', $ultimo && 'failed' === $ultimo->estado ? $ultimo : null, $documentos);
+        if (!$id) {
             throw new Felcore_Error(__('El pedido ya tiene una factura vigente o en proceso.', 'felcore-fel'));
         }
         if ($error) {
@@ -157,14 +143,163 @@ class Felcore_Documentos
         self::encolar($id);
     }
 
-    public static function anular($id, $motivo)
+    /** Encola la nota de crédito de un reembolso. Reutiliza la que tuvo error. */
+    public static function nota_credito(WC_Order $pedido, $factura, $reembolso)
     {
+        $documentos = self::del_pedido($pedido->get_id());
+        $fallida = null;
+        foreach ($documentos as $d) {
+            if ('NCRE' === $d->tipo && 'failed' === $d->estado && (string) $reembolso->get_id() === $d->reembolsos) {
+                $fallida = $d;
+            }
+        }
+        /* translators: %s: número de pedido */
+        $motivo = sprintf(__('Devolución del pedido %s', 'felcore-fel'), $pedido->get_order_number());
+        // Receptor, dirección y establecimiento iguales a los de la factura, aunque el pedido haya cambiado.
+        $cuerpo = array_merge(json_decode($factura->cuerpo, true), array(
+            'items' => Felcore_Pedido::items_reembolso($pedido, $reembolso),
+            'referencia' => array(
+                'numero_autorizacion' => $factura->autorizacion,
+                'fecha_emision' => self::fecha($factura),
+                'serie' => $factura->serie,
+                'numero' => $factura->numero,
+                'motivo_ajuste' => mb_substr($motivo . ($reembolso->get_reason() ? ': ' . $reembolso->get_reason() : ''), 0, 200),
+            ),
+        ));
+        $id = self::registrar($pedido->get_id(), array(
+            'tipo' => 'NCRE',
+            'receptor' => $factura->receptor,
+            'total' => Felcore_Pedido::centavos($reembolso->get_amount()),
+            'cuerpo' => (string) wp_json_encode($cuerpo),
+            'reembolsos' => (string) $reembolso->get_id(),
+            'error' => '',
+        ), 'pending', $fallida, $documentos);
+        if ($id) {
+            self::encolar($id);
+        }
+    }
+
+    /** Guarda el documento por emitir y devuelve su id, o 0 si otro proceso registró uno primero. */
+    private static function registrar($pedido_id, $valores, $estado, $fallido, $documentos)
+    {
+        global $wpdb;
+        $valores += array(
+            'intentos' => 0,
+            'xml' => '',
+            // Tras un rechazo definitivo FELCORE exige otra clave; un resultado incierto conserva la suya.
+            'clave' => wp_generate_uuid4(),
+            'sandbox' => (int) Felcore_Conexion::datos()['sandbox'],
+        );
+        if ($fallido) {
+            return self::pasar($fallido->id, array('failed'), $estado, $valores) ? (int) $fallido->id : 0;
+        }
+        $ahora = current_time('mysql', true);
+        $columnas = array_merge($valores, array(
+            'pedido_id' => $pedido_id, 'seq' => $documentos ? $documentos[0]->seq + 1 : 0,
+            'estado' => $estado, 'estado_desde' => $ahora, 'creado' => $ahora,
+        ));
+        // INSERT IGNORE: si dos procesos llegan a la vez, la clave única deja pasar solo uno.
+        $gano = 1 === $wpdb->query($wpdb->prepare(
+            'INSERT IGNORE INTO ' . self::tabla() . ' (`' . implode('`,`', array_keys($columnas)) . '`) VALUES ('
+            . implode(',', array_fill(0, count($columnas), '%s')) . ')',
+            array_values($columnas)
+        ));
+        return $gano ? (int) $wpdb->insert_id : 0;
+    }
+
+    /** La factura más reciente del pedido, sin contar notas de crédito. */
+    public static function factura($pedido_id)
+    {
+        foreach (self::del_pedido($pedido_id) as $d) {
+            if ('NCRE' !== $d->tipo) {
+                return $d;
+            }
+        }
+        return null;
+    }
+
+    /** Fecha de emisión como AAAA-MM-DD. La SAT también la devuelve como «26-dic-2026». */
+    private static function fecha($d)
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}/', $d->fecha_emision, $iso)) {
+            return $iso[0];
+        }
+        $meses = array('ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic');
+        if (preg_match('/^(\d{1,2})-([a-z]{3})[a-z]*\.?-(\d{4})/i', $d->fecha_emision, $p)) {
+            $mes = array_search(str_replace('set', 'sep', strtolower($p[2])), $meses, true);
+            if (false !== $mes) {
+                return sprintf('%s-%02d-%02d', $p[3], $mes + 1, $p[1]);
+            }
+        }
+        return (new DateTime($d->creado, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Guatemala'))->format('Y-m-d');
+    }
+
+    private static function nombre($d)
+    {
+        return 'NCRE' === $d->tipo ? __('Nota de crédito', 'felcore-fel') : __('Factura', 'felcore-fel');
+    }
+
+    /** En cola y ya no hace falta: el pedido se canceló antes de emitir. */
+    public static function descartar($d)
+    {
+        self::pasar($d->id, array('pending'), 'failed', array('error' => __('El pedido se canceló o se reembolsó antes de emitir.', 'felcore-fel')));
+    }
+
+    public static function continuado($id)
+    {
+        self::anotar($id, array('tras_anular' => ''));
+    }
+
+    /** XML certificado. No cambia: se guarda para no gastar otra solicitud. */
+    public static function xml($d)
+    {
+        if ($d->xml) {
+            return $d->xml;
+        }
+        if (!$d->autorizacion) {
+            throw new Felcore_Error(__('El documento aún no está emitido.', 'felcore-fel'));
+        }
+        if ('cuenta' === Felcore_Conexion::datos()['tipo']) {
+            $xml = Felcore_Conexion::llamar('GET', Felcore_Conexion::RUTA . '/documentos/' . $d->autorizacion . '/xml', null, array('binario' => true, 'espera' => 60));
+        } else {
+            $r = Felcore_Conexion::llamar('POST', '/fel/descargar-xml', array(
+                'nit' => Felcore_Conexion::datos()['nit'], 'nit_receptor' => $d->receptor, 'numero_autorizacion' => $d->autorizacion,
+            ), array('espera' => 60));
+            $xml = (string) ($r['data']['xml'] ?? '');
+        }
+        if (!self::tipo_xml($xml)) {
+            throw new Felcore_Error(__('FELCORE no devolvió el documento certificado.', 'felcore-fel'));
+        }
+        self::anotar($d->id, array('xml' => $xml));
+        return $xml;
+    }
+
+    private static function tipo_xml($xml)
+    {
+        return preg_match('/DatosGenerales\b[^>]*\bTipo="(\w+)"/', $xml, $p) ? $p[1] : '';
+    }
+
+    /** Tipo certificado (FACT o FPEQ), leído del XML. */
+    public static function consultar_tipo($d)
+    {
+        self::anotar($d->id, array('tipo_dte' => self::tipo_xml(self::xml($d))));
+    }
+
+    /** $luego: qué sigue al confirmarse: «cuadrar» el pedido o «emitir» otra factura. */
+    public static function anular($id, $motivo, $luego = '')
+    {
+        $d = self::uno($id);
+        foreach ($d && 'NCRE' !== $d->tipo ? self::del_pedido($d->pedido_id) : array() as $otro) {
+            if ('NCRE' === $otro->tipo && !in_array($otro->estado, array('failed', 'annulled'), true)) {
+                throw new Felcore_Error(__('Anule primero la nota de crédito de esta factura.', 'felcore-fel'));
+            }
+        }
         $motivo = trim((string) $motivo);
         if ('' === $motivo) {
             throw new Felcore_Error(__('Escriba el motivo de la anulación.', 'felcore-fel'));
         }
         $paso = self::pasar($id, array('issued'), 'annulling', array(
-            'motivo_anulacion' => mb_substr($motivo, 0, 255), 'clave_anulacion' => wp_generate_uuid4(), 'anulacion_enviada' => 0, 'error' => '',
+            'motivo_anulacion' => mb_substr($motivo, 0, 255), 'clave_anulacion' => wp_generate_uuid4(), 'anulacion_enviada' => 0, 'error' => '', 'tras_anular' => $luego,
         ));
         if (!$paso) {
             throw new Felcore_Error(__('El documento no está emitido o ya se está anulando.', 'felcore-fel'));
@@ -203,11 +338,15 @@ class Felcore_Documentos
         foreach ($wpdb->get_col($wpdb->prepare('SELECT id FROM ' . self::tabla() . " WHERE estado = 'processing' AND estado_desde < %s", $limite)) as $id) {
             self::pasar($id, array('processing'), 'uncertain', array('error' => __('La emisión se interrumpió. Se verificará con la SAT.', 'felcore-fel')));
         }
-        // Por separado: las dudosas que esperan a una persona no deben frenar a las nuevas.
+        // Las que esperan la decisión de una persona no se repiten solas: cada consulta gasta una solicitud.
         foreach (array('pending', 'annulling', 'uncertain') as $estado) {
-            foreach ($wpdb->get_col($wpdb->prepare('SELECT id FROM ' . self::tabla() . ' WHERE estado = %s ORDER BY estado_desde LIMIT 50', $estado)) as $id) {
+            foreach ($wpdb->get_col($wpdb->prepare('SELECT id FROM ' . self::tabla() . ' WHERE estado = %s AND revision = 0 ORDER BY estado_desde LIMIT 50', $estado)) as $id) {
                 self::encolar($id);
             }
+        }
+        // Anulaciones confirmadas cuyo siguiente paso no llegó a hacerse.
+        foreach ($wpdb->get_col('SELECT DISTINCT pedido_id FROM ' . self::tabla() . " WHERE estado = 'annulled' AND tras_anular <> '' LIMIT 50") as $pedido_id) {
+            Felcore_Cuadre::encolar($pedido_id);
         }
     }
 
@@ -242,6 +381,7 @@ class Felcore_Documentos
     {
         global $wpdb;
         $valores['estado'] = $hasta;
+        $valores['revision'] = 0;
         $valores['estado_desde'] = current_time('mysql', true);
         $asignar = implode(', ', array_map(function ($columna) {
             return "`$columna` = %s";
@@ -278,6 +418,12 @@ class Felcore_Documentos
             return;
         }
         $cuerpo = json_decode($d->cuerpo, true);
+        $nota = 'NCRE' === $d->tipo;
+        $factura = $nota ? self::factura($d->pedido_id) : null;
+        if ($nota && (!$factura || 'issued' !== $factura->estado || $factura->autorizacion !== $cuerpo['referencia']['numero_autorizacion'])) {
+            self::fallida($d, __('La factura de esta nota de crédito ya no está vigente.', 'felcore-fel'));
+            return;
+        }
         try {
             if ('cuenta' === Felcore_Conexion::datos()['tipo']) {
                 self::aplicar($d, Felcore_Conexion::llamar('POST', Felcore_Conexion::RUTA . '/documentos/emitir', array_merge($cuerpo, array(
@@ -285,7 +431,7 @@ class Felcore_Documentos
                 )), array('clave' => $d->clave)));
                 return;
             }
-            $r = Felcore_Conexion::llamar('POST', '/fel/emitir-factura', array_merge($cuerpo, array('nit' => Felcore_Conexion::datos()['nit'])));
+            $r = Felcore_Conexion::llamar('POST', $nota ? '/fel/emitir-nota-credito' : '/fel/emitir-factura', array_merge($cuerpo, array('nit' => Felcore_Conexion::datos()['nit'])));
             if (empty($r['data']['numero_autorizacion'])) {
                 throw new Felcore_Error(__('FELCORE respondió sin número de autorización.', 'felcore-fel'), 502, true);
             }
@@ -324,26 +470,33 @@ class Felcore_Documentos
     private static function fallida($d, $mensaje)
     {
         if (self::pasar($d->id, array('processing', 'uncertain'), 'failed', array('error' => $mensaje))) {
-            /* translators: %s: motivo */
-            self::nota($d, sprintf(__('FEL: la factura no se emitió. %s', 'felcore-fel'), $mensaje));
+            /* translators: 1: Factura o Nota de crédito, 2: motivo */
+            self::nota($d, sprintf(__('FEL: %1$s no emitida. %2$s', 'felcore-fel'), self::nombre($d), $mensaje));
+            Felcore_Cuadre::programar($d->pedido_id);
         }
     }
 
     private static function emitida($d, $datos)
     {
+        // Por token la emisión ya trae el XML; con cuenta se pide al imprimir.
+        $xml = (string) ($datos['xml'] ?? '');
+        $tipo = self::tipo_xml($xml);
         $paso = self::pasar($d->id, array('processing', 'uncertain'), 'issued', array(
+            'xml' => $tipo ? $xml : '',
             'autorizacion' => strtoupper((string) $datos['numero_autorizacion']),
             'serie' => (string) ($datos['serie'] ?? ''),
             'numero' => (string) ($datos['numero'] ?? $datos['numero_documento'] ?? ''),
             'fecha_emision' => (string) ($datos['fecha_emision'] ?? ''),
             'nombre_receptor' => (string) ($datos['nombre_receptor'] ?? ''),
-            'tipo_dte' => (string) ($datos['tipo_dte'] ?? $datos['tipo_documento'] ?? $d->tipo),
+            'tipo_dte' => (string) ($datos['tipo_dte'] ?? $datos['tipo_documento'] ?? ($tipo ?: ('NCRE' === $d->tipo ? 'NCRE' : ''))),
             'error' => '',
         ));
         if ($paso) {
-            /* translators: %s: número de autorización */
-            self::nota($d, sprintf(__('Factura FEL emitida. Autorización %s.', 'felcore-fel'), strtoupper((string) $datos['numero_autorizacion']))
+            /* translators: 1: Factura o Nota de crédito, 2: número de autorización */
+            self::nota($d, sprintf(__('%1$s FEL emitida. Autorización %2$s.', 'felcore-fel'), self::nombre($d), strtoupper((string) $datos['numero_autorizacion']))
                 . ($d->sandbox ? ' ' . __('Es una prueba: no llegó a la SAT.', 'felcore-fel') : ''));
+            // El pedido pudo cancelarse o reembolsarse mientras se emitía.
+            Felcore_Cuadre::programar($d->pedido_id);
         }
     }
 
@@ -405,7 +558,7 @@ class Felcore_Documentos
         if ($parecidas) {
             // Mismo receptor y monto puede ser otra venta: lo decide una persona.
             /* translators: %s: números de autorización */
-            self::anotar($d->id, array('error' => sprintf(__('Hay facturas parecidas en la SAT (%s). Revise cuál corresponde a este pedido.', 'felcore-fel'), implode(', ', array_slice($parecidas, 0, 5)))));
+            self::anotar($d->id, array('revision' => 1, 'error' => sprintf(__('Hay facturas parecidas en la SAT (%s). Revise cuál corresponde a este pedido.', 'felcore-fel'), implode(', ', array_slice($parecidas, 0, 5)))));
             return;
         }
         self::reenviar($d, __('La factura no existe en la SAT.', 'felcore-fel'));
@@ -455,8 +608,11 @@ class Felcore_Documentos
             return;
         }
         if (self::pasar($d->id, array('annulling'), 'annulled', array('error' => ''))) {
-            /* translators: %s: número de autorización */
-            self::nota($d, sprintf(__('Factura FEL %s anulada.', 'felcore-fel'), $d->autorizacion));
+            /* translators: 1: Factura o Nota de crédito, 2: número de autorización */
+            self::nota($d, sprintf(__('%1$s FEL %2$s anulada.', 'felcore-fel'), self::nombre($d), $d->autorizacion));
+            if ($d->tras_anular) {
+                Felcore_Cuadre::encolar($d->pedido_id);
+            }
         }
     }
 

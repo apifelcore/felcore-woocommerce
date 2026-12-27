@@ -1,0 +1,484 @@
+body.fcpos-abierto {
+    overflow: hidden;
+}
+
+#felcore-pos {
+    --fcpos-color: var(--wp-admin-theme-color, #2271b1);
+    --fcpos-borde: 1px solid #c3c4c7;
+    position: fixed;
+    inset: 0;
+    z-index: 1000000;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: #f0f0f1;
+    color: #1d2327;
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+#felcore-pos *,
+#felcore-pos *::before,
+#felcore-pos *::after {
+    box-sizing: border-box;
+}
+
+#felcore-pos [hidden] {
+    display: none !important;
+}
+
+#felcore-pos .fcpos-solo-lector {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+#felcore-pos h1,
+#felcore-pos h2 {
+    margin: 0;
+    padding: 0;
+    font-size: 20px;
+    line-height: 1.3;
+    font-weight: 600;
+    color: inherit;
+}
+
+#felcore-pos button,
+#felcore-pos input,
+#felcore-pos select {
+    min-height: 44px;
+    min-width: 44px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid #8c8f94;
+    border-radius: 4px;
+    background-color: #fff;
+    font: inherit;
+    font-size: 16px;
+    color: inherit;
+    box-shadow: none;
+}
+
+#felcore-pos input,
+#felcore-pos select {
+    width: 100%;
+    max-width: none;
+    font-weight: 400;
+}
+
+#felcore-pos select {
+    padding-right: 30px;
+}
+
+#felcore-pos input::placeholder {
+    color: #646970;
+    opacity: 1;
+}
+
+#felcore-pos button,
+#felcore-pos a {
+    cursor: pointer;
+    font-weight: 500;
+    color: #135e96;
+    touch-action: manipulation;
+}
+
+#felcore-pos a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+#felcore-pos button:hover:enabled {
+    background-color: #f0f6fc;
+    border-color: var(--fcpos-color);
+}
+
+#felcore-pos button:disabled {
+    cursor: default;
+    color: #50575e;
+    background: #f0f0f1;
+    border-color: #c3c4c7;
+}
+
+#felcore-pos button.fcpos-principal {
+    width: 100%;
+    min-height: 54px;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+#felcore-pos .fcpos-principal:enabled {
+    background-color: var(--fcpos-color);
+    background-color: color-mix(in srgb, var(--fcpos-color) 75%, #000);
+    border-color: transparent;
+    color: #fff;
+}
+
+#felcore-pos .fcpos-principal:hover:enabled {
+    background: #0a4b78;
+}
+
+#felcore-pos :focus-visible {
+    outline: 3px solid #135e96;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #fff;
+}
+
+#felcore-pos .fcpos-cabecera {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 20px;
+    padding: 10px 22px;
+    border-bottom: var(--fcpos-borde);
+    background: #fff;
+}
+
+#felcore-pos .fcpos-cabecera :is(h1, h2) {
+    flex: 1;
+}
+
+#felcore-pos .fcpos-aviso {
+    padding: 6px 22px;
+    background: #fcf9e8;
+    border-left: 4px solid #dba617;
+}
+
+#felcore-pos .fcpos-caja {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(344px, 36%, 440px);
+    min-height: 540px;
+}
+
+#felcore-pos .fcpos-catalogo,
+#felcore-pos .fcpos-carrito {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+
+#felcore-pos .fcpos-filtros,
+#felcore-pos .fcpos-pagos {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(140px, 1fr);
+    gap: 12px;
+}
+
+#felcore-pos .fcpos-filtros {
+    align-items: end;
+    padding: 18px 20px 12px;
+}
+
+#felcore-pos .fcpos-campo {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    font-weight: 600;
+    font-size: 14px;
+}
+
+#felcore-pos .fcpos-lista {
+    flex: 1;
+    overflow: auto;
+    padding: 6px 20px 20px;
+}
+
+#felcore-pos .fcpos-productos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(156px, 100%), 1fr));
+    gap: 12px;
+}
+
+#felcore-pos .fcpos-producto {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 12px;
+    min-height: 118px;
+    text-align: left;
+    line-height: 1.35;
+    color: inherit;
+    border: var(--fcpos-borde);
+}
+
+#felcore-pos .fcpos-producto img {
+    display: block;
+    width: 100%;
+    height: 112px;
+    object-fit: contain;
+    margin-bottom: 4px;
+}
+
+#felcore-pos .fcpos-nombre {
+    flex: 1;
+    font-weight: 500;
+}
+
+#felcore-pos .fcpos-precio {
+    font-size: 18px;
+}
+
+#felcore-pos .fcpos-stock,
+#felcore-pos .fcpos-vacio {
+    font-size: 14px;
+    color: #50575e;
+}
+
+#felcore-pos :disabled .fcpos-stock,
+#felcore-pos .fcpos-error,
+#felcore-pos .fcpos-quitar {
+    color: #a00;
+}
+
+#felcore-pos .fcpos-info,
+#felcore-pos .fcpos-mas {
+    text-align: center;
+    margin: 16px auto 0;
+}
+
+#felcore-pos .fcpos-mas {
+    display: block;
+}
+
+#felcore-pos .fcpos-carrito {
+    background: #fff;
+    border-left: var(--fcpos-borde);
+    overflow: auto;
+}
+
+#felcore-pos .fcpos-carrito h2 {
+    padding: 16px 20px 6px;
+}
+
+#felcore-pos .fcpos-detalle {
+    flex: 1 0 110px;
+    overflow: auto;
+    padding: 0 20px;
+}
+
+#felcore-pos .fcpos-linea {
+    display: grid;
+    grid-template-columns: 44px 68px 44px 1fr;
+    gap: 8px 5px;
+    align-items: center;
+    padding: 12px 0;
+}
+
+#felcore-pos .fcpos-linea + .fcpos-linea {
+    border-top: var(--fcpos-borde);
+}
+
+#felcore-pos .fcpos-linea .fcpos-nombre {
+    grid-column: span 3;
+}
+
+#felcore-pos .fcpos-linea strong,
+#felcore-pos .fcpos-quitar {
+    justify-self: end;
+}
+
+#felcore-pos .fcpos-linea input {
+    padding: 4px;
+    text-align: center;
+    appearance: textfield;
+}
+
+#felcore-pos .fcpos-linea input::-webkit-inner-spin-button {
+    appearance: none;
+}
+
+#felcore-pos .fcpos-pie {
+    border-top: var(--fcpos-borde);
+    padding: 16px 20px 20px;
+}
+
+#felcore-pos .fcpos-pie,
+#felcore-pos .fcpos-campos,
+#felcore-pos .fcpos-factura {
+    display: grid;
+    gap: 12px;
+}
+
+#felcore-pos .fcpos-pagos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#felcore-pos .fcpos-total {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 20px;
+}
+
+#felcore-pos .fcpos-total strong {
+    font-size: 30px;
+}
+
+#felcore-pos .fcpos-vuelto {
+    text-align: right;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+#felcore-pos .fcpos-carrito > .fcpos-error {
+    padding: 8px 20px;
+}
+
+#felcore-pos :is(.fcpos-receptor, .fcpos-estado, .fcpos-vuelto, .fcpos-error, .fcpos-info):empty {
+    display: none;
+}
+
+#felcore-pos .fcpos-resultado,
+#felcore-pos .fcpos-historial {
+    width: min(520px, 94%);
+    background: #fff;
+    color: inherit;
+    border: var(--fcpos-borde);
+    border-radius: 4px;
+}
+
+#felcore-pos .fcpos-resultado {
+    display: grid;
+    gap: 18px;
+    padding: 24px;
+    margin: auto;
+}
+
+#felcore-pos .fcpos-factura {
+    padding: 16px 0;
+    border-block: var(--fcpos-borde);
+    font-size: 16px;
+}
+
+#felcore-pos .fcpos-factura button {
+    min-height: 52px;
+    font-weight: 600;
+}
+
+#felcore-pos .fcpos-historial {
+    padding: 0;
+    max-height: 88%;
+    overscroll-behavior: contain;
+}
+
+#felcore-pos .fcpos-historial::backdrop {
+    background: rgb(0 0 0 / 50%);
+}
+
+#felcore-pos .fcpos-historial .fcpos-cabecera {
+    position: sticky;
+    top: 0;
+}
+
+#felcore-pos .fcpos-ventas {
+    padding: 8px 20px;
+}
+
+#felcore-pos .fcpos-venta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 0;
+}
+
+#felcore-pos .fcpos-venta + .fcpos-venta {
+    border-top: var(--fcpos-borde);
+}
+
+#felcore-pos .fcpos-venta > div {
+    flex: 1 0 155px;
+}
+
+#felcore-pos .fcpos-pdf {
+    position: fixed;
+    width: 1px;
+    height: 1px;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+@media (max-width: 960px) {
+    #felcore-pos .fcpos-filtros {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 700px) {
+    #felcore-pos .fcpos-caja {
+        display: block;
+        min-height: auto;
+    }
+
+    #felcore-pos .fcpos-cabecera,
+    #felcore-pos .fcpos-filtros,
+    #felcore-pos .fcpos-lista,
+    #felcore-pos .fcpos-pie {
+        padding: 12px;
+        gap: 10px;
+    }
+
+    #felcore-pos .fcpos-cabecera h1 {
+        font-size: 17px;
+    }
+
+    #felcore-pos .fcpos-filtros {
+        padding-bottom: 0;
+    }
+
+    #felcore-pos .fcpos-lista {
+        flex: auto;
+        max-height: 50vh;
+    }
+
+    #felcore-pos .fcpos-productos {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    #felcore-pos .fcpos-producto {
+        padding: 9px;
+    }
+
+    #felcore-pos .fcpos-carrito {
+        border-left: 0;
+        border-top: var(--fcpos-borde);
+    }
+
+    #felcore-pos .fcpos-detalle {
+        flex: auto;
+        padding: 0 12px;
+    }
+
+    #felcore-pos .fcpos-resultado {
+        padding: 16px;
+    }
+}
+
+@media (max-width: 440px) {
+    #felcore-pos .fcpos-venta > div {
+        flex-basis: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #felcore-pos,
+    #felcore-pos * {
+        scroll-behavior: auto;
+        animation: none;
+        transition: none;
+    }
+}

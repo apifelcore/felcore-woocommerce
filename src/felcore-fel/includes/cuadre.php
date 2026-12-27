@@ -1,0 +1,188 @@
+<?php
+/**
+ * Mantiene lo facturado igual que el pedido después de emitir:
+ * - Cancelado o reembolsado por completo: anula las notas de crédito y después la factura.
+ * - Reembolso parcial con NIT o CUI: nota de crédito ligada a la factura.
+ * - Reembolso parcial con CF o de un pequeño contribuyente, que no admiten nota de crédito: anula y emite por lo que queda.
+ * Da un paso a la vez; al terminar cada documento se vuelve a revisar el pedido.
+ */
+
+defined('ABSPATH') || exit;
+
+class Felcore_Cuadre
+{
+    public static function iniciar()
+    {
+        add_action('woocommerce_order_refunded', array(__CLASS__, 'programar'));
+        add_action('woocommerce_refund_deleted', function ($reembolso_id, $pedido_id) {
+            Felcore_Cuadre::programar($pedido_id);
+        }, 10, 2);
+        add_action('woocommerce_order_status_cancelled', array(__CLASS__, 'programar'));
+        add_action('felcore_cuadrar', array(__CLASS__, 'automatico'));
+    }
+
+    /** Con emisión manual no se anula ni se emite nada solo: el panel del pedido muestra lo pendiente. */
+    public static function programar($pedido_id)
+    {
+        if ('manual' !== Felcore_Conexion::ajustes()['momento'] && Felcore_Documentos::del_pedido($pedido_id)) {
+            self::encolar($pedido_id);
+        }
+    }
+
+    /** Sin exigir unicidad: un reembolso que llega durante un cuadre necesita el suyo. Repetirlo no duplica nada. */
+    public static function encolar($pedido_id)
+    {
+        as_enqueue_async_action('felcore_cuadrar', array((int) $pedido_id), 'felcore');
+    }
+
+    public static function automatico($pedido_id)
+    {
+        try {
+            self::ejecutar($pedido_id);
+        } catch (Felcore_Error $e) {
+            /* translators: %s: motivo */
+            wc_get_order($pedido_id)->add_order_note(sprintf(__('FEL: la factura no coincide con el pedido. %s', 'felcore-fel'), $e->getMessage()));
+        }
+    }
+
+    /** $manual: lo pidió una persona, así que también repite las notas de crédito rechazadas o anuladas. */
+    public static function ejecutar($pedido_id, $manual = false)
+    {
+        $pedido = wc_get_order($pedido_id);
+        if (!$pedido || !Felcore_Conexion::lista()) {
+            return;
+        }
+        $reembolsos = Felcore_Pedido::reembolsos($pedido);
+        $cerrado = self::cerrado($pedido, $reembolsos);
+        foreach (Felcore_Documentos::del_pedido($pedido_id) as $d) {
+            if ((bool) $d->sandbox !== (bool) Felcore_Conexion::datos()['sandbox']) {
+                continue;
+            }
+            if ($cerrado && 'pending' === $d->estado) {
+                Felcore_Documentos::descartar($d);
+            } elseif ('annulled' === $d->estado && $d->tras_anular) {
+                // Si ya hay una factura más reciente, otro proceso hizo este paso.
+                if ('emitir' === $d->tras_anular && !$cerrado && Felcore_Documentos::factura($pedido_id)->id === $d->id) {
+                    try {
+                        Felcore_Documentos::emitir($pedido);
+                    } catch (Felcore_Error $e) {
+                        // Ya se emitió: otro proceso llegó primero.
+                        unset($e);
+                    }
+                }
+                // Después de emitir: si el proceso muere antes, la revisión periódica lo repite.
+                Felcore_Documentos::continuado($d->id);
+            }
+        }
+
+        $paso = self::paso($pedido, Felcore_Documentos::del_pedido($pedido_id), $reembolsos, $manual);
+        if ($paso && 'nota' === $paso['accion'] && '' === $paso['documento']->tipo_dte) {
+            // Por token la emisión no informa el tipo certificado, y FPEQ no admite nota de crédito.
+            Felcore_Documentos::consultar_tipo($paso['documento']);
+            $paso = self::paso($pedido, Felcore_Documentos::del_pedido($pedido_id), $reembolsos, $manual);
+        }
+        if (!$paso) {
+            return;
+        }
+        if ('nota' === $paso['accion']) {
+            Felcore_Documentos::nota_credito($pedido, $paso['documento'], $paso['reembolso']);
+            return;
+        }
+        if ('emitir' === $paso['luego']) {
+            // Los datos y el saldo se revisan antes de anular, para no dejar el pedido sin factura.
+            Felcore_Pedido::cuerpo($pedido, $reembolsos);
+            Felcore_Conexion::exigir_saldo(2);
+        }
+        Felcore_Documentos::anular($paso['documento']->id, $paso['motivo'], $paso['luego']);
+    }
+
+    /** Qué hará el botón del panel; vacío si lo facturado coincide con el pedido. */
+    public static function pendiente(WC_Order $pedido)
+    {
+        $paso = self::paso($pedido, Felcore_Documentos::del_pedido($pedido->get_id()), Felcore_Pedido::reembolsos($pedido), true);
+        if (!$paso) {
+            return '';
+        }
+        if ('nota' === $paso['accion']) {
+            /* translators: %s: monto en quetzales */
+            return sprintf(__('Hay un reembolso de Q%s sin nota de crédito.', 'felcore-fel'), number_format((float) $paso['reembolso']->get_amount(), 2))
+                . ('' === $paso['documento']->tipo_dte ? ' ' . __('Si el emisor es pequeño contribuyente, se anulará la factura y se emitirá otra por lo que queda.', 'felcore-fel') : '');
+        }
+        if ('emitir' === $paso['luego']) {
+            return __('Hay un reembolso que la factura no refleja. Se anulará y se emitirá otra por lo que queda.', 'felcore-fel');
+        }
+        return 'NCRE' === $paso['documento']->tipo
+            ? __('Hay una nota de crédito que ya no corresponde al pedido. Se anulará.', 'felcore-fel')
+            : __('El pedido está cancelado o reembolsado por completo. Se anulará la factura.', 'felcore-fel');
+    }
+
+    private static function cerrado(WC_Order $pedido, $reembolsos)
+    {
+        return $pedido->has_status(array('cancelled', 'refunded')) || Felcore_Pedido::restante($pedido, $reembolsos) <= 0;
+    }
+
+    /** El siguiente paso, o null si no hay nada que hacer o hay un documento en curso. */
+    private static function paso(WC_Order $pedido, $documentos, $reembolsos, $manual)
+    {
+        $factura = null;
+        $notas = array();
+        $intentados = array();
+        foreach ($documentos as $d) {
+            if (in_array($d->estado, Felcore_Documentos::EN_CURSO, true)) {
+                return null;
+            }
+            // Una factura de prueba no se cuadra con la conexión real, ni al revés.
+            if ((bool) $d->sandbox !== (bool) Felcore_Conexion::datos()['sandbox']) {
+                continue;
+            }
+            if ('NCRE' === $d->tipo) {
+                $intentados = array_merge($intentados, self::ids($d));
+            }
+            if ('issued' === $d->estado && 'NCRE' === $d->tipo) {
+                $notas[] = $d;
+            } elseif ('issued' === $d->estado) {
+                $factura = $d;
+            }
+        }
+        if (!$factura) {
+            return null;
+        }
+        $anular = function ($motivo, $luego) use ($factura, $notas) {
+            // La SAT no anula una factura con notas de crédito vigentes: primero las notas.
+            return array('accion' => 'anular', 'documento' => $notas ? $notas[0] : $factura, 'motivo' => $motivo, 'luego' => $notas ? 'cuadrar' : $luego);
+        };
+        if (self::cerrado($pedido, $reembolsos)) {
+            /* translators: %s: número de pedido */
+            return $anular(sprintf(__('Pedido %s cancelado o reembolsado', 'felcore-fel'), $pedido->get_order_number()), '');
+        }
+
+        $actuales = array_keys($reembolsos);
+        $con_nota = array();
+        foreach ($notas as $nota) {
+            if (array_diff(self::ids($nota), $actuales)) {
+                /* translators: %s: número de pedido */
+                return array('accion' => 'anular', 'documento' => $nota, 'motivo' => sprintf(__('Se eliminó el reembolso del pedido %s', 'felcore-fel'), $pedido->get_order_number()), 'luego' => 'cuadrar');
+            }
+            $con_nota = array_merge($con_nota, self::ids($nota));
+        }
+        $sobran = array_diff(self::ids($factura), $actuales);
+        $faltan = array_values(array_diff($actuales, self::ids($factura), $con_nota));
+        if (!$sobran && !$faltan) {
+            return null;
+        }
+        if ($sobran || 'CF' === $factura->receptor || in_array($factura->tipo_dte, array('FPEQ', 'FCAP'), true)) {
+            /* translators: %s: número de pedido */
+            return $anular(sprintf(__('Devolución o cambio en el pedido %s', 'felcore-fel'), $pedido->get_order_number()), 'emitir');
+        }
+        if (!$manual) {
+            // Una nota rechazada, o que el comercio anuló, no se repite sola.
+            $faltan = array_values(array_diff($faltan, $intentados));
+        }
+        return $faltan ? array('accion' => 'nota', 'documento' => $factura, 'reembolso' => $reembolsos[$faltan[0]]) : null;
+    }
+
+    private static function ids($d)
+    {
+        return array_map('intval', array_filter(explode(',', $d->reembolsos)));
+    }
+}

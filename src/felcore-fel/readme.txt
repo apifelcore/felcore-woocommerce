@@ -4,7 +4,7 @@ Tags: woocommerce, guatemala, fel, sat, factura electronica
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,7 +18,10 @@ Issues the FEL electronic invoice required by SAT, the Guatemalan tax authority,
 * NIT or CUI field in both the block checkout and the classic checkout.
 * Blocks final consumer (CF) sales from Q2,500.00, as SAT requires.
 * Invoice status, PDF download and cancellation from the order screen.
+* Keeps the invoice in step with the order: a credit note for each partial refund, and cancellation when the order is cancelled or fully refunded. Where credit notes are not allowed (final consumer or small taxpayer), it cancels the invoice and issues a new one for the remaining amount. With manual invoicing, nothing is sent until you confirm it.
 * If SAT does not answer in time, the plugin checks whether the invoice exists before sending it again.
+* Web point of sale inside WordPress: your store products, barcode scanner support, cash change and instant invoicing.
+* Prints every invoice and credit note as an 80 mm receipt or a letter-size page.
 * Test mode with simulated invoices.
 
 The plugin interface is in Spanish. Only orders in Guatemalan quetzales (GTQ) are invoiced.
@@ -31,6 +34,8 @@ This plugin connects to the FELCORE API (https://apifelcore.com/api), which cert
 
 * When connecting: the email and password of the FELCORE account, or an API token and the issuer NIT, and a random identifier of the installation. The password is not stored.
 * When issuing an invoice: the buyer's NIT or CUI, billing address, order number, and the products, quantities, prices and discounts.
+* When a cashier enters a NIT or CUI in the point of sale: that number, to get the name registered at SAT.
+* When issuing a credit note: the above for the refunded lines, the original invoice reference and the refund reason.
 * When checking, downloading or cancelling an invoice: its authorization number, the buyer's NIT or CUI and the cancellation reason.
 
 The service is provided by FELCORE SOLUTIONS: [terms of service](https://apifelcore.com/terminos), [privacy policy](https://apifelcore.com/privacidad).
@@ -52,6 +57,12 @@ Yes. FELCORE issues the invoices with SAT.
 They remain valid at SAT, and the plugin keeps its invoice table in your database.
 
 == Changelog ==
+
+= 0.3.0 =
+* Web point of sale. 80 mm and letter-size printing.
+
+= 0.2.0 =
+* Credit notes, cancellations and reissued invoices for refunds and cancelled orders.
 
 = 0.1.0 =
 * First version.

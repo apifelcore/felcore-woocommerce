@@ -9,10 +9,13 @@ Plugin gratuito que emite la factura electrónica FEL de la SAT de Guatemala por
 - Emite la factura al pagarse, crearse o completarse el pedido, o manualmente.
 - Pide el NIT o CUI en el checkout de bloques y en el clásico, y lo exige desde Q2,500.00.
 - Muestra en el pedido el estado de la factura, con descarga del PDF y anulación.
+- Mantiene la factura igual que el pedido: nota de crédito por reembolso parcial y anulación al cancelar o reembolsar todo. Con CF o pequeño contribuyente, que no admiten nota de crédito, anula y emite por lo que queda.
 - Si la SAT no responde a tiempo, comprueba si la factura existe antes de enviarla otra vez.
+- Punto de venta web (WooCommerce > Punto de venta): productos de la tienda, lector de código de barras, NIT con nombre, efectivo con vuelto y factura al momento.
+- Imprime cada factura o nota de crédito en ticket de 80 mm y en carta.
 - Modo de prueba con facturas simuladas.
 
-Requiere WordPress 6.6, WooCommerce 9.0 y PHP 7.4 o posteriores. El plugin es gratuito; para emitir se necesita una cuenta y un plan de FELCORE.
+Requiere WordPress 6.6, WooCommerce 9.1 y PHP 7.4 o posteriores. El plugin es gratuito; para emitir se necesita una cuenta y un plan de FELCORE.
 
 ## Desarrollo
 
@@ -23,10 +26,12 @@ Requiere WordPress 6.6, WooCommerce 9.0 y PHP 7.4 o posteriores. El plugin es gr
 ## Pendiente
 
 - Envío del PDF por correo, lista de facturas y descarga en «Mi cuenta».
-- Nombre registrado en la SAT al escribir el NIT.
-- Reembolsos, cambios y cancelaciones.
+- Nombre registrado en la SAT al escribir el NIT en el checkout.
+- Productos agregados al pedido después de facturar.
 - Factura cambiaria, exportación y reportes.
 
 ## Licencia
+
+Incluye [FPDF](http://www.fpdf.org/) y [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), en `src/felcore-fel/lib/`.
 
 GPL-2.0 o posterior.
