@@ -498,6 +498,50 @@ $antes = count($enviadas);
 Felcore_Documentos::procesar(ultimo($n)->id);
 comprobar('no envía una nota de una factura anulada', 'failed' === ultimo($n)->estado && $antes === count($enviadas));
 
+echo "Estados y acciones del pedido\n";
+Felcore_Panel::iniciar(); // Solo se carga en el administrador.
+foreach (array('refunded', 'failed') as $estado) {
+    $n = facturado(array(array('Camisa', 1, 100, 100)));
+    wc_get_order($n->get_id())->update_status($estado);
+    $programado = as_has_scheduled_action('felcore_cuadrar', array($n->get_id()));
+    cuadrar($n);
+    confirmar($n, $anulado);
+    comprobar("$estado anula la factura", $programado && 'FACT:annulled' === estados($n));
+}
+update_option('felcore_ajustes', array('momento' => 'crear') + $ajustes);
+$n = facturado(array(array('Camisa', 1, 100, 100)));
+wc_get_order($n->get_id())->update_status('failed');
+cuadrar($n);
+comprobar('al facturar al crear, un pago fallido no anula', 'FACT:issued' === estados($n));
+update_option('felcore_ajustes', $ajustes);
+wp_set_current_user(1);
+$n = pedido(array(array('Camisa', 1, 100, 100)));
+$menu = array_keys(apply_filters('woocommerce_order_actions', array(), $n));
+$_POST = array('felcore_nonce' => wp_create_nonce('felcore_panel'), 'wc_order_action' => 'felcore_emitir', 'felcore_nit' => '16693949');
+Felcore_Panel::guardar($n->get_id());
+comprobar('el menú emite con el NIT del panel', array('felcore_emitir') === $menu && 'FACT:pending' === estados($n) && '16693949' === ultimo($n)->receptor);
+confirmar($n, certificado());
+$menu = apply_filters('woocommerce_order_actions', array(), $n);
+$_POST = array('felcore_nonce' => wp_create_nonce('felcore_panel'), 'wc_order_action' => 'felcore_anular', 'felcore_motivo' => '');
+Felcore_Panel::guardar($n->get_id());
+comprobar('el menú anula con un motivo', isset($menu['felcore_anular']) && !isset($menu['felcore_emitir']) && 'FACT:annulling' === estados($n) && '' !== ultimo($n)->motivo_anulacion);
+confirmar($n, $anulado);
+$_POST = array();
+$n = facturado(array(array('Camisa', 1, 100, 100)));
+$abierto = Felcore_Facturas::anulable(ultimo($n), wc_get_order($n->get_id()));
+delete_transient('felcore_aviso_1');
+wc_get_order($n->get_id())->delete(false);
+$aviso = get_transient('felcore_aviso_1');
+comprobar('la papelera avisa y no anula', !$abierto && false !== strpos($aviso[1] ?? '', '#' . $n->get_id()) && 'FACT:issued' === estados($n) && Felcore_Facturas::anulable(ultimo($n), wc_get_order($n->get_id())));
+delete_transient('felcore_aviso_1');
+wc_get_order($n->get_id())->delete(true);
+comprobar('eliminar avisa y la factura aún se puede anular', !wc_get_order($n->get_id()) && get_transient('felcore_aviso_1') && Felcore_Facturas::anulable(ultimo($n), false));
+Felcore_Documentos::anular(ultimo($n)->id, 'Pedido eliminado');
+confirmar($n, $anulado);
+comprobar('se anula sin el pedido', 'FACT:annulled' === estados($n));
+delete_transient('felcore_aviso_1');
+wp_set_current_user(0);
+
 update_option('felcore_ajustes', array('momento' => 'manual') + $ajustes);
 $n = facturado(array(array('Camisa', 2, 200, 200)));
 reembolsar($n, 100, 1);
@@ -669,6 +713,8 @@ comprobar('envía una sola vez, con el PDF adjunto', 1 === count($correos) && 'a
 comprobar('no deja el PDF en el servidor', !file_exists(((array) $correos[0]['attachments'])[0]));
 do_action('woocommerce_order_action_felcore_enviar_factura', wc_get_order($m->get_id()));
 comprobar('el comercio puede reenviarla', 2 === count($correos) && isset(apply_filters('woocommerce_order_actions', array(), $m)['felcore_enviar_factura']));
+$adjuntos = apply_filters('woocommerce_email_attachments', array(), 'customer_invoice', $m);
+comprobar('los detalles del pedido llevan la factura', 1 === count($adjuntos) && 0 === strpos((string) file_get_contents($adjuntos[0]), '%PDF-') && array() === apply_filters('woocommerce_email_attachments', array(), 'new_order', $m));
 $sin_correo = pedido(array(array('Libro', 1, 80, 80)));
 Felcore_Documentos::emitir($sin_correo);
 Felcore_Correo::automatico($certificar($sin_correo)->id);

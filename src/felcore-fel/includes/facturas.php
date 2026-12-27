@@ -14,6 +14,7 @@ class Felcore_Facturas
             add_submenu_page('woocommerce', $titulo, $titulo, 'edit_shop_orders', self::PAGINA, array(__CLASS__, 'pagina'));
         }, 59);
         add_action('admin_post_felcore_csv', array(__CLASS__, 'csv'));
+        add_action('admin_post_felcore_anular', array(__CLASS__, 'anular'));
     }
 
     private static function filtros()
@@ -37,6 +38,35 @@ class Felcore_Facturas
         check_admin_referer('felcore_csv');
         $f = self::filtros();
         Felcore_Panel::entregar(Felcore_Reportes::csv($f), 'facturas-' . $f['mes'] . '.csv', 'text/csv; charset=utf-8');
+    }
+
+    /** Anula el documento de un pedido eliminado o en la papelera, que ya no se puede abrir. */
+    public static function anular()
+    {
+        $id = isset($_GET['documento']) ? (int) $_GET['documento'] : 0;
+        check_admin_referer('felcore_anular_' . $id);
+        if (!current_user_can('edit_shop_orders')) {
+            wp_die(esc_html__('No tiene permiso para anular esta factura.', 'felcore-fel'), 403);
+        }
+        try {
+            $d = Felcore_Documentos::uno($id);
+            if (!$d || !self::anulable($d, wc_get_order($d->pedido_id))) {
+                throw new Felcore_Error(__('Anule este documento desde su pedido.', 'felcore-fel'));
+            }
+            /* translators: %s: número de pedido */
+            Felcore_Documentos::anular($id, sprintf(__('Pedido %s eliminado', 'felcore-fel'), $d->pedido_id));
+            Felcore_Ajustes::avisar(__('Se enviará la anulación a la SAT. El resultado aparecerá en esta lista en unos minutos.', 'felcore-fel'), 'info');
+        } catch (Felcore_Error $e) {
+            Felcore_Ajustes::avisar($e->getMessage());
+        }
+        wp_safe_redirect(wp_get_referer() ?: admin_url('admin.php?page=' . self::PAGINA));
+        exit;
+    }
+
+    public static function anulable($d, $pedido)
+    {
+        return 'issued' === $d->estado && (!$pedido || $pedido->has_status('trash')) && Felcore_Conexion::lista()
+            && (bool) $d->sandbox === (bool) Felcore_Conexion::datos()['sandbox'];
     }
 
     public static function pagina()
@@ -139,7 +169,14 @@ class Felcore_Facturas
                         return ('NCRE' === $d->tipo ? '-Q' : 'Q') . esc_html(number_format($d->total / 100, 2));
                     case 'estado':
                         return esc_html(Felcore_Documentos::estados()[$d->estado] ?? $d->estado)
-                            . ($d->error ? '<br>' . esc_html($d->error) : '');
+                            . ($d->error ? '<br>' . esc_html($d->error) : '')
+                            // La lista de pedidos no incluye los de la papelera.
+                            . (Felcore_Facturas::anulable($d, $this->pedidos[$d->pedido_id] ?? null) ? sprintf(
+                                '<br><a href="%s" onclick="return confirm(%s)">%s</a>',
+                                esc_url(wp_nonce_url(admin_url('admin-post.php?action=felcore_anular&documento=' . (int) $d->id), 'felcore_anular_' . (int) $d->id)),
+                                esc_attr(wp_json_encode(__('La anulación en la SAT no se puede deshacer. ¿Continuar?', 'felcore-fel'))),
+                                esc_html__('Anular en la SAT', 'felcore-fel')
+                            ) : '');
                     case 'correo':
                         return $d->correo_enviado ? esc_html__('Enviado', 'felcore-fel') . '<br>' . esc_html(Felcore_Reportes::fecha($d->correo_enviado)) : '—';
                     case 'pdf':

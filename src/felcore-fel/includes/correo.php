@@ -23,6 +23,7 @@ class Felcore_Correo
             }
             return $acciones;
         }, 10, 2);
+        add_filter('woocommerce_email_attachments', array(__CLASS__, 'adjuntar'), 10, 3);
         add_action('woocommerce_order_action_' . self::ACCION, function ($pedido) {
             $d = Felcore_Documentos::vigente($pedido->get_id());
             if ($d) {
@@ -52,16 +53,43 @@ class Felcore_Correo
         return WC()->mailer()->get_emails()['Felcore_Correo_Factura'];
     }
 
+    /** «Enviar los detalles del pedido al cliente» lleva también la factura vigente. */
+    public static function adjuntar($adjuntos, $correo, $pedido)
+    {
+        $d = 'customer_invoice' === $correo && $pedido instanceof WC_Order ? Felcore_Documentos::vigente($pedido->get_id()) : null;
+        if (!$d) {
+            return $adjuntos;
+        }
+        try {
+            $archivo = self::archivo($d);
+        } catch (\Throwable $e) {
+            wc_get_logger()->error($e->getMessage(), array('source' => 'felcore-fel'));
+            $pedido->add_order_note(__('No se pudo adjuntar la factura FEL a los detalles del pedido.', 'felcore-fel'));
+            return $adjuntos;
+        }
+        add_action('shutdown', function () use ($archivo) {
+            wp_delete_file($archivo);
+        });
+        return array_merge(array_filter((array) $adjuntos), array($archivo));
+    }
+
+    /** Guarda el PDF en un archivo temporal; quien lo pide debe borrarlo. */
+    private static function archivo($d)
+    {
+        require_once __DIR__ . '/impresion.php';
+        $pdf = Felcore_Impresion::pdf($d, 'carta');
+        $archivo = get_temp_dir() . sanitize_file_name('factura-' . $d->serie . '-' . $d->numero . '-' . wp_generate_password(8, false)) . '.pdf';
+        if (false === file_put_contents($archivo, $pdf)) {
+            throw new Felcore_Error(__('No se pudo guardar el PDF temporal.', 'felcore-fel'));
+        }
+        return $archivo;
+    }
+
     public static function enviar($d, $pedido)
     {
         $archivo = '';
         try {
-            require_once __DIR__ . '/impresion.php';
-            $pdf = Felcore_Impresion::pdf($d, 'carta');
-            $archivo = get_temp_dir() . sanitize_file_name('factura-' . $d->serie . '-' . $d->numero . '-' . wp_generate_password(8, false)) . '.pdf';
-            if (false === file_put_contents($archivo, $pdf)) {
-                throw new Felcore_Error(__('No se pudo guardar el PDF temporal.', 'felcore-fel'));
-            }
+            $archivo = self::archivo($d);
             if (!self::correo()->trigger($pedido, $d, $archivo)) {
                 throw new Felcore_Error(__('El sitio no pudo enviar el correo.', 'felcore-fel'));
             }

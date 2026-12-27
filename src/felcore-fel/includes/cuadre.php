@@ -1,7 +1,7 @@
 <?php
 /**
  * Mantiene lo facturado igual que el pedido después de emitir:
- * - Cancelado o reembolsado por completo: anula las notas de crédito y después la factura.
+ * - Cancelado, fallido o reembolsado por completo: anula las notas de crédito y después la factura.
  * - Reembolso parcial con NIT o CUI: nota de crédito ligada a la factura.
  * - Reembolso parcial con CF, de un pequeño contribuyente o de una exportación, que no admiten nota de crédito: anula y emite por lo que queda.
  * - Productos agregados, quitados o cambiados: solo cuando lo pide una persona, anula y emite con el pedido actual.
@@ -20,7 +20,9 @@ class Felcore_Cuadre
         add_action('woocommerce_refund_deleted', function ($reembolso_id, $pedido_id) {
             Felcore_Cuadre::programar($pedido_id);
         }, 10, 2);
-        add_action('woocommerce_order_status_cancelled', array(__CLASS__, 'programar'));
+        foreach (array('cancelled', 'refunded', 'failed') as $estado) {
+            add_action('woocommerce_order_status_' . $estado, array(__CLASS__, 'programar'), 20);
+        }
         add_action('felcore_cuadrar', array(__CLASS__, 'automatico'));
     }
 
@@ -124,7 +126,7 @@ class Felcore_Cuadre
         }
         return 'NCRE' === $paso['documento']->tipo
             ? __('Hay una nota de crédito que ya no corresponde al pedido. Se anulará.', 'felcore-fel')
-            : __('El pedido está cancelado o reembolsado por completo. Se anulará la factura.', 'felcore-fel');
+            : __('El pedido está cancelado, fallido o reembolsado por completo. Se anulará la factura.', 'felcore-fel');
     }
 
     /** Las facturas anteriores a la versión 0.4.0 no guardaron la huella: no se comparan. */
@@ -135,7 +137,9 @@ class Felcore_Cuadre
 
     private static function cerrado(WC_Order $pedido, $reembolsos)
     {
-        return $pedido->has_status(array('cancelled', 'refunded')) || Felcore_Pedido::restante($pedido, $reembolsos) <= 0;
+        // Si se factura al crear el pedido, un pago fallido puede reintentarse: esa factura no se anula sola.
+        $fallido = $pedido->has_status('failed') && 'crear' !== Felcore_Conexion::ajustes()['momento'];
+        return $fallido || $pedido->has_status(array('cancelled', 'refunded')) || Felcore_Pedido::restante($pedido, $reembolsos) <= 0;
     }
 
     /** El siguiente paso, o null si no hay nada que hacer o hay un documento en curso. */
@@ -170,7 +174,7 @@ class Felcore_Cuadre
         };
         if (self::cerrado($pedido, $reembolsos)) {
             /* translators: %s: número de pedido */
-            return $anular(sprintf(__('Pedido %s cancelado o reembolsado', 'felcore-fel'), $pedido->get_order_number()), '');
+            return $anular(sprintf(__('Pedido %s cancelado, fallido o reembolsado', 'felcore-fel'), $pedido->get_order_number()), '');
         }
 
         if (self::cambio($pedido, $factura)) {

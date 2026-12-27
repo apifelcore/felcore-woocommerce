@@ -19,7 +19,7 @@ Issues the FEL electronic invoice required by SAT, the Guatemalan tax authority,
 * NIT or CUI field in both the block checkout and the classic checkout.
 * Blocks final consumer (CF) sales from Q2,500.00, as SAT requires.
 * Invoice status, PDF download and cancellation from the order screen.
-* Keeps the invoice in step with the order: a credit note for each partial refund, and cancellation when the order is cancelled or fully refunded. Where credit notes are not allowed (final consumer or small taxpayer), it cancels the invoice and issues a new one for the remaining amount. With manual invoicing, nothing is sent until you confirm it.
+* Keeps the invoice in step with the order: a credit note for each partial refund, and cancellation when the order is cancelled, marked as failed or fully refunded. Deleting an order does not cancel its invoice: it warns you, and you can cancel it from the FEL invoices list. Where credit notes are not allowed (final consumer or small taxpayer), it cancels the invoice and issues a new one for the remaining amount. With manual invoicing, nothing is sent until you confirm it.
 * If SAT does not answer in time, the plugin checks whether the invoice exists before sending it again.
 * Web point of sale inside WordPress: your store products, barcode scanner support, cash change and instant invoicing.
 * Prints every invoice and credit note as an 80 mm receipt or a letter-size page.

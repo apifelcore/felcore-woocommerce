@@ -15,6 +15,43 @@ class Felcore_Panel
         // Después de que WooCommerce guarda el pedido (prioridad 40).
         add_action('woocommerce_process_shop_order_meta', array(__CLASS__, 'guardar'), 60);
         add_action('admin_post_felcore_pdf', array(__CLASS__, 'pdf'));
+        add_filter('woocommerce_order_actions', array(__CLASS__, 'acciones'), 10, 2);
+        // Los dos primeros cubren HPOS; los otros, los pedidos guardados como entradas.
+        foreach (array('woocommerce_before_trash_order', 'woocommerce_before_delete_order', 'wp_trash_post', 'before_delete_post') as $gancho) {
+            add_action($gancho, array(__CLASS__, 'avisar_vigente'));
+        }
+    }
+
+    /** Emitir y anular desde el menú «Acciones del pedido». Las ejecuta guardar(), después de leer el NIT del panel. */
+    public static function acciones($acciones, $pedido = null)
+    {
+        if (!$pedido instanceof WC_Order || !Felcore_Conexion::lista()) {
+            return $acciones;
+        }
+        $factura = Felcore_Documentos::factura($pedido->get_id());
+        if (!$factura || in_array($factura->estado, array('failed', 'annulled'), true)) {
+            $acciones['felcore_emitir'] = __('Emitir la factura FEL', 'felcore-fel');
+        } elseif ('issued' === $factura->estado && (bool) $factura->sandbox === (bool) Felcore_Conexion::datos()['sandbox']) {
+            $acciones['felcore_anular'] = __('Anular la factura FEL en la SAT', 'felcore-fel');
+        }
+        return $acciones;
+    }
+
+    /** Borrar un pedido no anula nada: la papelera se puede deshacer y la anulación no. */
+    public static function avisar_vigente($pedido_id)
+    {
+        static $pedidos = array();
+        if (!get_current_user_id()) {
+            return;
+        }
+        foreach (Felcore_Documentos::del_pedido((int) $pedido_id) as $d) {
+            if (!$d->sandbox && ('issued' === $d->estado || in_array($d->estado, Felcore_Documentos::EN_CURSO, true))) {
+                $pedidos[(int) $pedido_id] = '#' . (int) $pedido_id;
+                /* translators: %s: números de pedido */
+                Felcore_Ajustes::avisar(sprintf(__('Eliminar un pedido no anula su factura: sigue vigente en la SAT (%s). Puede anularla en WooCommerce > Facturas FEL.', 'felcore-fel'), implode(', ', $pedidos)), 'warning');
+                return;
+            }
+        }
     }
 
     public static function mostrar($objeto)
@@ -115,6 +152,9 @@ class Felcore_Panel
                 esc_html($texto)
             );
         }
+        wp_print_inline_script_tag('document.querySelector("select[name=wc_order_action]")?.form.addEventListener("submit", evento => {'
+            . 'if (evento.target.elements.wc_order_action.value === "felcore_anular" && !confirm(' . wp_json_encode(__('La anulación en la SAT no se puede deshacer. ¿Continuar?', 'felcore-fel')) . ')) { evento.preventDefault(); }'
+            . '});');
         if (!Felcore_Conexion::lista()) {
             printf('<p><a href="%s">%s</a></p>', esc_url(Felcore_Ajustes::url()), esc_html__('Active la facturación FEL', 'felcore-fel'));
         }
@@ -254,6 +294,16 @@ JS
         // El documento sobre el que se pulsó el botón: el pedido puede tener factura y notas de crédito.
         $d = isset($_POST['felcore_documento']) ? Felcore_Documentos::uno((int) $_POST['felcore_documento']) : null;
         $d = $d && (int) $d->pedido_id === (int) $pedido_id ? $d : null;
+        $motivo = isset($_POST['felcore_motivo']) ? sanitize_text_field(wp_unslash($_POST['felcore_motivo'])) : '';
+        $menu = isset($_POST['wc_order_action']) ? sanitize_key($_POST['wc_order_action']) : '';
+        if ('' === $accion && 'felcore_emitir' === $menu) {
+            $accion = 'emitir';
+        } elseif ('' === $accion && 'felcore_anular' === $menu) {
+            $accion = 'anular';
+            $d = Felcore_Documentos::vigente($pedido_id);
+            /* translators: %s: número de pedido */
+            $motivo = $motivo ?: sprintf(__('Anulación del pedido %s', 'felcore-fel'), $pedido->get_order_number());
+        }
         try {
             if ('emitir' === $accion) {
                 Felcore_Documentos::emitir($pedido);
@@ -264,7 +314,7 @@ JS
             } elseif ('cuadrar' === $accion) {
                 Felcore_Cuadre::ejecutar($pedido_id, true);
             } elseif ('anular' === $accion && $d) {
-                Felcore_Documentos::anular((int) $d->id, isset($_POST['felcore_motivo']) ? sanitize_text_field(wp_unslash($_POST['felcore_motivo'])) : '');
+                Felcore_Documentos::anular((int) $d->id, $motivo);
             } elseif ('verificar' === $accion && $d) {
                 Felcore_Documentos::encolar((int) $d->id);
                 Felcore_Ajustes::avisar(__('Se consultará a la SAT. El resultado puede tardar hasta 15 minutos en aparecer aquí.', 'felcore-fel'), 'info');
