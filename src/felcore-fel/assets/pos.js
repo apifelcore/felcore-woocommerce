@@ -266,6 +266,9 @@
     nit.maxLength = 20;
     nit.placeholder = __('Consumidor final (CF)', 'felcore-fel');
     nit.autocomplete = 'off';
+    const consultarNit = boton(__('Consultar', 'felcore-fel'), consultar);
+    const filaNit = elemento('div', 'nit');
+    filaNit.append(campo(__('NIT o CUI', 'felcore-fel'), nit), consultarNit);
     const receptor = mensaje('receptor');
     const total = mensaje('total');
     const pago = elemento('select');
@@ -282,7 +285,7 @@
     const pagos = elemento('div', 'pagos');
     pagos.append(campo(__('Forma de pago', 'felcore-fel'), pago), efectivo);
     const campos = elemento('div', 'campos');
-    campos.append(campo(__('NIT o CUI', 'felcore-fel'), nit), receptor, total, pagos, vuelto);
+    campos.append(filaNit, receptor, total, pagos, vuelto);
     const motivo = mensaje('error');
     const estado = mensaje('estado');
     const cobrar = boton('', guardar, 'principal');
@@ -292,8 +295,8 @@
 
     let venta;
     let guardando = false;
-    let consulta = '';
-    let nombre = '';
+    const nombres = new Map();
+    let consultando = '';
 
     function identificacion() {
         const valor = nit.value.toUpperCase().replace(/[\s-]/g, '');
@@ -302,34 +305,41 @@
 
     async function consultar() {
         const valor = identificacion();
-        if (!valor || consulta === valor) {
+        if (!valor || consultando || nombres.has(valor)) {
             return;
         }
-        consulta = valor;
-        nombre = __('Consultando…', 'felcore-fel');
-        receptor.textContent = nombre;
+        consultando = valor;
+        consultarNit.disabled = true;
+        receptor.textContent = __('Consultando…', 'felcore-fel');
         const actual = venta;
-        let respuesta;
+        let nombre, errorConsulta;
         try {
-            respuesta = (await api('receptor', { nit: valor })).nombre;
+            nombre = (await api('receptor', { nit: valor })).nombre;
         } catch (error) {
-            respuesta = error.message + ' ' + __('Puede continuar con la venta.', 'felcore-fel');
+            errorConsulta = error.message + ' ' + __('Puede continuar con la venta.', 'felcore-fel');
         }
-        if (actual === venta && consulta === valor) {
-            nombre = respuesta;
-            receptor.textContent = identificacion() === valor ? nombre : '';
+        if (actual !== venta) {
+            return;
+        }
+        consultando = '';
+        consultarNit.disabled = !identificacion();
+        if (nombre) {
+            nombres.set(valor, nombre);
+        }
+        if (identificacion() === valor) {
+            receptor.textContent = nombre || errorConsulta || sinRespuesta;
         }
     }
 
-    nit.addEventListener('blur', consultar);
     nit.addEventListener('keydown', evento => {
         if (evento.key === 'Enter') {
             evento.preventDefault();
-            consultar();
+            consultarNit.click();
         }
     });
     nit.addEventListener('input', () => {
-        receptor.textContent = identificacion() === consulta ? nombre : '';
+        const valor = identificacion();
+        receptor.textContent = valor && valor === consultando ? __('Consultando…', 'felcore-fel') : nombres.get(valor) || '';
         actualizar();
     });
     pago.addEventListener('change', actualizar);
@@ -421,6 +431,7 @@
         total.replaceChildren(__('Total', 'felcore-fel'), elemento('strong', '', dinero(suma)));
         efectivo.hidden = pago.value !== 'efectivo';
         vuelto.textContent = cambio === null ? '' : __('Vuelto', 'felcore-fel') + ' ' + dinero(cambio);
+        consultarNit.disabled = !identificacion() || !!consultando;
         cobrar.disabled = guardando || !lineas.size || !!bloqueo;
         cobrar.textContent = (config.activa ? __('Cobrar y facturar', 'felcore-fel') : __('Cobrar', 'felcore-fel')) + ' ' + dinero(suma);
         return { suma, cambio };
@@ -650,7 +661,8 @@
         bloquear(false);
         resultado.hidden = true;
         caja.hidden = false;
-        consulta = nombre = nit.value = recibido.value = '';
+        nombres.clear();
+        consultando = nit.value = recibido.value = '';
         receptor.textContent = estado.textContent = '';
         pago.value = 'efectivo';
         detalle.replaceChildren(vacio);

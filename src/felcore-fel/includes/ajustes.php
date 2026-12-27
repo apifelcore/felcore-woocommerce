@@ -104,7 +104,11 @@ class Felcore_Ajustes
                     self::avisar(__('Tienda conectada. Revise los ajustes y active la facturación.', 'felcore-fel'), 'success');
                     break;
                 case 'actualizar':
-                    Felcore_Conexion::actualizar();
+                    if ('token' === Felcore_Conexion::datos()['tipo']) {
+                        Felcore_Conexion::actualizar_establecimientos();
+                    } else {
+                        Felcore_Conexion::actualizar();
+                    }
                     break;
                 case 'desconectar':
                     Felcore_Conexion::desconectar();
@@ -336,11 +340,16 @@ class Felcore_Ajustes
 (function () {
     const boton = document.getElementById('felcore_registrar');
     const automatico = document.getElementById('felcore_automatico');
+    const instrucciones = document.getElementById('felcore_instrucciones');
+    const video = instrucciones.querySelector('video');
     function mostrar() {
         const campos = document.getElementById('felcore_acceso_sat');
         campos.hidden = campos.disabled = !automatico.checked;
         boton.form.elements.password_sat.required = automatico.checked;
-        document.getElementById('felcore_instrucciones').hidden = automatico.checked;
+        instrucciones.hidden = automatico.checked;
+        if (automatico.checked && !video.paused) {
+            video.pause();
+        }
     }
     boton.form.elements.permisos.forEach(radio => radio.addEventListener('change', mostrar));
     mostrar();
@@ -375,7 +384,7 @@ JS
             'inputmode' => 'numeric', 'autocomplete' => 'one-time-code',
         ), __('Solo si su cuenta de la SAT lo usa. Escríbalo justo antes de enviar.', 'felcore-fel'), false);
         echo '</table></fieldset>';
-        echo '<ol id="felcore_instrucciones"' . ($manual ? '' : ' hidden') . '>';
+        echo '<div id="felcore_instrucciones"' . ($manual ? '' : ' hidden') . '><ol>';
         echo '<li>' . esc_html__('Entre a Agencia Virtual y vaya a Permisos delegados > Asignar permisos.', 'felcore-fel') . '</li>';
         echo '<li>';
         if (!empty($d['delegado_nit'])) {
@@ -389,6 +398,10 @@ JS
             );
         }
         echo '</li><li>' . esc_html__('Indique la vigencia desde hoy hasta dentro de 20 años y guarde los permisos.', 'felcore-fel') . '</li></ol>';
+        $video = 'https://apifelcore.com/videos/tutoriales/delegar-permisos-felcore-1080p.mp4';
+        echo '<h4 id="felcore_titulo_video_sat">' . esc_html__('Cómo delegar permisos a FELCORE SOLUTIONS en SAT', 'felcore-fel') . '</h4>';
+        echo '<video controls playsinline preload="none" aria-labelledby="felcore_titulo_video_sat" style="width:100%;max-width:640px;aspect-ratio:16/9" src="' . esc_url($video) . '"></video>';
+        printf('<p><a href="%s" target="_blank" rel="noopener">%s</a></p></div>', esc_url($video), esc_html__('Abrir el video en otra pestaña', 'felcore-fel'));
     }
 
     private static function emisores($clientes)
@@ -425,11 +438,9 @@ JS
             echo '</td></tr>';
         }
         echo '</table>';
-        if ('cuenta' === $d['tipo']) {
-            self::abrir('actualizar');
-            submit_button(__('Actualizar plan y establecimientos', 'felcore-fel'), 'secondary', 'submit', false);
-            echo '</form>';
-        }
+        self::abrir('actualizar');
+        submit_button('cuenta' === $d['tipo'] ? __('Actualizar plan y establecimientos', 'felcore-fel') : __('Actualizar establecimientos', 'felcore-fel'), 'secondary', 'submit', false);
+        echo '</form>';
 
         echo '<h2>' . esc_html__('Facturación', 'felcore-fel') . '</h2>';
         if ('GTQ' !== get_woocommerce_currency()) {
@@ -466,8 +477,8 @@ JS
             '</td></tr><tr><th scope="row">%s</th><td><label for="felcore_nombre"><input type="checkbox" id="felcore_nombre" name="nombre" value="1" %s> %s</label><p class="description">%s</p></td></tr></table>',
             esc_html__('NIT del comprador', 'felcore-fel'),
             checked($a['nombre'], true, false),
-            esc_html__('Mostrar en el checkout el nombre registrado en la SAT', 'felcore-fel'),
-            esc_html__('Ayuda al comprador a confirmar su NIT. Cada consulta usa una solicitud de su plan; el mismo número no se consulta de nuevo en 24 horas.', 'felcore-fel')
+            esc_html__('Permitir consultar en el checkout el nombre registrado en la SAT', 'felcore-fel'),
+            esc_html__('Agrega el botón «Consultar» para que el comprador confirme su NIT. Si escribe un NIT y no lo consulta, el pedido queda sin FEL y usted puede emitirla desde el pedido. Cada consulta usa una solicitud de su plan; el mismo número no se consulta de nuevo en 24 horas.', 'felcore-fel')
         );
 
         echo '<h2>' . esc_html__('Factura de exportación', 'felcore-fel') . '</h2>';

@@ -96,7 +96,7 @@ class Felcore_Facturas
                     'total' => esc_html__('Total', 'felcore-fel'),
                     'estado' => esc_html__('Estado', 'felcore-fel'),
                     'correo' => esc_html__('Correo', 'felcore-fel'),
-                    'pdf' => esc_html__('PDF', 'felcore-fel'),
+                    'pdf' => esc_html__('Archivos', 'felcore-fel'),
                 );
             }
 
@@ -147,11 +147,13 @@ class Felcore_Facturas
                             return '—';
                         }
                         return sprintf(
-                            '<a href="%s" target="_blank" rel="noopener">%s</a><br><a href="%s" target="_blank" rel="noopener">%s</a>',
+                            '<a href="%s" target="_blank" rel="noopener">%s</a><br><a href="%s" target="_blank" rel="noopener">%s</a><br><a href="%s">%s</a>',
                             esc_url(Felcore_Panel::url_pdf((int) $d->id, 'ticket')),
                             esc_html__('Ticket 80 mm', 'felcore-fel'),
                             esc_url(Felcore_Panel::url_pdf((int) $d->id, 'carta')),
-                            esc_html__('Carta', 'felcore-fel')
+                            esc_html__('Carta', 'felcore-fel'),
+                            esc_url(Felcore_Panel::url_pdf((int) $d->id, 'xml')),
+                            esc_html__('XML', 'felcore-fel')
                         );
                 }
             }

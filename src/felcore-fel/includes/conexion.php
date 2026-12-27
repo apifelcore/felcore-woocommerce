@@ -121,6 +121,22 @@ class Felcore_Conexion
             'tipo' => 'token', 'token' => self::cifrar($token), 'sandbox' => (bool) $sandbox,
             'nit' => $nit, 'emisor' => get_bloginfo('name'), 'sitio' => self::sitio(),
         ));
+        try {
+            self::actualizar_establecimientos();
+        } catch (Felcore_Error $e) {
+            // La conexión ya es válida: sin la lista, el número se escribe a mano.
+            return;
+        }
+    }
+
+    /** Con la conexión por token solo se conocen los establecimientos, no el plan. */
+    public static function actualizar_establecimientos()
+    {
+        $d = self::datos();
+        $r = self::llamar('POST', '/fel/establecimientos', array('nit' => $d['nit']), array('espera' => 30));
+        $establecimientos = array_column($r['data']['establecimientos'] ?? array(), 'nombre', 'numero');
+        self::guardar(array_merge($d, array('establecimientos' => $establecimientos)));
+        self::ajustar_establecimiento($establecimientos);
     }
 
     public static function actualizar()
@@ -142,6 +158,12 @@ class Felcore_Conexion
             'disponibles' => $c['plan']['solicitudes_disponibles'] ?? 0,
             'url_planes' => $c['url_planes'] ?? '',
         )));
+        self::ajustar_establecimiento($establecimientos);
+    }
+
+    /** Si el establecimiento elegido ya no existe, usa el primero. */
+    private static function ajustar_establecimiento($establecimientos)
+    {
         $ajustes = self::ajustes();
         if ($establecimientos && !isset($establecimientos[$ajustes['establecimiento']])) {
             $ajustes['establecimiento'] = key($establecimientos);

@@ -15,6 +15,9 @@ class Felcore_Pedido
     /** Venta al crédito: pagos, abono (centavos) y vence (AAAA-MM-DD). */
     const CREDITO = '_felcore_credito';
 
+    /** El comprador no consultó su NIT: no se factura solo. */
+    const SIN_FEL = '_felcore_sin_fel';
+
     const INCOTERMS = array('DAP', 'CFR', 'CIF', 'CIP', 'CPT', 'DAT', 'DDP', 'EXW', 'FAS', 'FCA', 'FOB', 'ZZZ');
 
     public static function iniciar()
@@ -27,6 +30,9 @@ class Felcore_Pedido
     public static function creado($pedido)
     {
         $pedido = wc_get_order($pedido);
+        if ($pedido && $pedido->get_meta(self::SIN_FEL)) {
+            $pedido->add_order_note(__('Sin FEL: el comprador no consultó su NIT. Si solicita la factura, emítala desde el panel «Factura FEL».', 'felcore-fel'));
+        }
         if ($pedido && 'crear' === Felcore_Conexion::ajustes()['momento']) {
             self::automatica($pedido);
         }
@@ -45,7 +51,7 @@ class Felcore_Pedido
     /** Solo la primera factura es automática: tras un error o una anulación decide el comercio. */
     private static function automatica(WC_Order $pedido)
     {
-        if (!Felcore_Conexion::lista() || Felcore_Documentos::del_pedido($pedido->get_id()) || self::centavos($pedido->get_total()) <= 0) {
+        if (!Felcore_Conexion::lista() || $pedido->get_meta(self::SIN_FEL) || Felcore_Documentos::del_pedido($pedido->get_id()) || self::centavos($pedido->get_total()) <= 0) {
             return;
         }
         try {

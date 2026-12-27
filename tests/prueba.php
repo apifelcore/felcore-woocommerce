@@ -205,7 +205,9 @@ remove_filter('home_url', $otro);
 echo "Conexión por token\n";
 delete_option('felcore_conexion');
 responder(200, array('success' => true, 'data' => array('nombre' => 'CF')));
+responder(200, array('success' => true, 'data' => array('establecimientos' => array(array('numero' => 1, 'nombre' => 'Central', 'direccion' => 'Ciudad')))));
 Felcore_Conexion::usar_token('PRUEBA', '16693949', true);
+comprobar('guarda los nombres de los establecimientos', array(1 => 'Central') === Felcore_Conexion::datos()['establecimientos']);
 $t = pedido(array(array('Libro', 1, 75, 75)));
 Felcore_Documentos::emitir($t);
 responder(504, array('success' => false));
@@ -520,6 +522,7 @@ update_option('felcore_ajustes', $ajustes);
 echo "Reembolsos por token\n";
 delete_option('felcore_conexion');
 responder(200, array('success' => true, 'data' => array('nombre' => 'CF')));
+responder(200, array('success' => true, 'data' => array('establecimientos' => array(array('numero' => 1, 'nombre' => 'Central', 'direccion' => 'Ciudad')))));
 Felcore_Conexion::usar_token('PRUEBA', '16693949', true);
 foreach (array('FACT' => 'NCRE:pending', 'FPEQ' => 'FACT:annulling') as $tipo => $esperado) {
     $n = pedido(array(array('Camisa', 2, 200, 200)), '16693949');
@@ -543,6 +546,7 @@ wp_set_current_user(1);
 delete_option('felcore_conexion');
 update_option('felcore_ajustes', array('momento' => 'manual') + $ajustes);
 responder(200, array('success' => true, 'data' => array('nombre' => 'CF')));
+responder(200, array('success' => true, 'data' => array('establecimientos' => array(array('numero' => 1, 'nombre' => 'Central', 'direccion' => 'Ciudad')))));
 Felcore_Conexion::usar_token('PRUEBA', '16693949', true);
 $pos = function ($metodo, $ruta, $datos = array()) {
     $r = new WP_REST_Request($metodo, '/felcore/v1/pos/' . $ruta);
@@ -842,6 +846,16 @@ comprobar('un número que no existe se consulta una vez', 404 === $consultar('12
 responder(402, array('success' => false, 'message' => 'Sin saldo'));
 $r = $consultar('1234567890124');
 comprobar('los errores del comercio no se muestran al comprador', 503 === $r[0] && '' === $r[1]['mensaje']);
+// Se dispara el hook del checkout de bloques: la petición completa responde 409 aquí por el cambio de usuario.
+$comprado = function ($nit) {
+    $p = pedido(array(array('Taza', 1, 50, 50)), $nit);
+    do_action('woocommerce_store_api_checkout_update_order_from_request', $p, new WP_REST_Request('POST', '/wc/store/v1/checkout'));
+    $p->save();
+    $p->update_status('processing');
+    return wc_get_order($p->get_id());
+};
+comprobar('con NIT consultado se factura solo', (bool) ultimo($comprado('16693949')));
+comprobar('una consulta fallida no deja el pedido sin FEL', (bool) ultimo($comprado('1234567890124')));
 for ($i = 0; $i < 25; $i++) {
     if ($i < 17) {
         responder(200, array('success' => true, 'data' => array('nombre' => 'X')));
@@ -849,6 +863,17 @@ for ($i = 0; $i < 25; $i++) {
     $r = $consultar((string) (1234567800000 + $i));
 }
 comprobar('limita las consultas por visitante', 429 === $r[0]);
+WC()->session->set('felcore_consultados', null);
+$sin_fel = $comprado('16693949');
+comprobar('sin consultar el NIT el pedido queda sin FEL', $sin_fel->has_status('processing') && '1' === $sin_fel->get_meta('_felcore_sin_fel') && !ultimo($sin_fel));
+Felcore_Documentos::emitir($sin_fel);
+comprobar('el comercio puede emitirla después', 'pending' === ultimo($sin_fel)->estado);
+$errores = new WP_Error();
+do_action('woocommerce_after_checkout_validation', array('billing_nit' => '16693949'), $errores);
+$clasico = new WC_Order();
+do_action('woocommerce_checkout_create_order', $clasico, array('billing_nit' => '16693949'));
+comprobar('clásico: sin consultar el NIT deja comprar sin FEL', !$errores->has_errors() && '1' === $clasico->get_meta('_felcore_sin_fel'));
+comprobar('consumidor final se factura solo', (bool) ultimo($comprado('')));
 WC()->cart->empty_cart();
 wp_set_current_user(1);
 update_option('felcore_ajustes', $ajustes);

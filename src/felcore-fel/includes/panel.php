@@ -57,11 +57,13 @@ class Felcore_Panel
                     esc_html__('Descargar PDF', 'felcore-fel')
                 );
                 printf(
-                    ' · <a href="%s" target="_blank" rel="noopener">%s</a> · <a href="%s" target="_blank" rel="noopener">%s</a>',
+                    ' · <a href="%s" target="_blank" rel="noopener">%s</a> · <a href="%s" target="_blank" rel="noopener">%s</a> · <a href="%s">%s</a>',
                     esc_url(Felcore_Panel::url_pdf((int) $d->id, 'ticket')),
                     esc_html__('Ticket 80 mm', 'felcore-fel'),
                     esc_url(Felcore_Panel::url_pdf((int) $d->id, 'carta')),
-                    esc_html__('Carta', 'felcore-fel')
+                    esc_html__('Carta', 'felcore-fel'),
+                    esc_url(Felcore_Panel::url_pdf((int) $d->id, 'xml')),
+                    esc_html__('XML', 'felcore-fel')
                 );
             }
             if ($d->error) {
@@ -79,6 +81,9 @@ class Felcore_Panel
         } elseif (!$en_curso && (!$factura || in_array($factura->estado, array('failed', 'annulled'), true))) {
             $accion = 'emitir';
             $texto = __('Emitir factura', 'felcore-fel');
+            if (!$factura && $pedido->get_meta(Felcore_Pedido::SIN_FEL)) {
+                echo '<p><strong>' . esc_html__('Sin FEL', 'felcore-fel') . '</strong><br>' . esc_html__('El comprador no consultó su NIT. Si solicita la factura, revise el NIT y emítala aquí.', 'felcore-fel') . '</p>';
+            }
             self::campos($pedido);
         } elseif (!$en_curso && 'issued' === $factura->estado) {
             $pendiente = Felcore_Cuadre::pendiente($pedido);
@@ -117,11 +122,22 @@ class Felcore_Panel
 
     private static function campos($pedido)
     {
-        printf(
-            '<p><label for="felcore_nit">%s</label><input type="text" id="felcore_nit" name="felcore_nit" class="widefat" maxlength="20" value="%s" placeholder="CF"></p>',
-            esc_html__('NIT o CUI', 'felcore-fel'),
-            esc_attr($pedido->get_meta(Felcore_Pedido::NIT))
-        );
+        ?>
+        <p>
+            <label for="felcore_nit"><?php echo esc_html__('NIT o CUI', 'felcore-fel'); ?></label>
+            <span style="display:flex;gap:6px">
+                <input type="text" id="felcore_nit" name="felcore_nit" class="widefat" style="min-width:0" maxlength="20"
+                    value="<?php echo esc_attr($pedido->get_meta(Felcore_Pedido::NIT)); ?>" placeholder="CF">
+                <button type="button" class="button" id="felcore_consultar" disabled
+                    data-url="<?php echo esc_url(rest_url('felcore/v1/pos/receptor')); ?>"
+                    data-nonce="<?php echo esc_attr(wp_create_nonce('wp_rest')); ?>"
+                    data-consultando="<?php echo esc_attr__('Consultando…', 'felcore-fel'); ?>"
+                    data-error="<?php echo esc_attr__('No se recibió una respuesta válida del servidor.', 'felcore-fel'); ?>"
+                ><?php echo esc_html__('Consultar', 'felcore-fel'); ?></button>
+            </span>
+            <span id="felcore_nombre_sat" role="status" style="display:block;overflow-wrap:anywhere"></span>
+        </p>
+        <?php
         if (Felcore_Pedido::exporta($pedido)) {
             printf(
                 '<p><label for="felcore_extranjero">%s</label><input type="text" id="felcore_extranjero" name="felcore_extranjero" class="widefat" maxlength="18" value="%s" aria-describedby="felcore_ayuda_extranjero"></p><p class="description" id="felcore_ayuda_extranjero">%s</p>',
@@ -167,6 +183,53 @@ class Felcore_Panel
     }
     credito.addEventListener('change', mostrar);
     mostrar();
+
+    const campo = document.getElementById('felcore_nit');
+    const boton = document.getElementById('felcore_consultar');
+    const aviso = document.getElementById('felcore_nombre_sat');
+    const nombres = new Map();
+    let pendiente = '';
+
+    function identificacion() {
+        const valor = campo.value.toUpperCase().replace(/[\s-]/g, '');
+        return valor === 'CF' || valor === 'C/F' ? '' : valor;
+    }
+
+    function actualizar() {
+        const nit = identificacion();
+        boton.disabled = !nit || !!pendiente;
+        aviso.textContent = nit && nit === pendiente ? boton.dataset.consultando : nombres.get(nit) || '';
+    }
+
+    campo.addEventListener('input', actualizar);
+    actualizar();
+    boton.addEventListener('click', async () => {
+        const nit = identificacion();
+        if (!nit || pendiente || nombres.has(nit)) {
+            return;
+        }
+        pendiente = nit;
+        actualizar();
+        let error = boton.dataset.error;
+        try {
+            const url = new URL(boton.dataset.url);
+            url.searchParams.set('nit', nit);
+            const respuesta = await fetch(url, { headers: { 'X-WP-Nonce': boton.dataset.nonce } });
+            const datos = await respuesta.json();
+            if (respuesta.ok && datos.nombre) {
+                nombres.set(nit, datos.nombre);
+            } else {
+                error = datos.message || error;
+            }
+        } catch (e) {
+            // Sin respuesta válida, se muestra el mensaje general.
+        }
+        pendiente = '';
+        actualizar();
+        if (identificacion() === nit && !nombres.has(nit)) {
+            aviso.textContent = error;
+        }
+    });
 })();
 JS
         );
@@ -241,7 +304,7 @@ JS
         $pedido->save();
     }
 
-    /** $formato: ticket (80 mm), carta o vacío para el PDF de la SAT. */
+    /** $formato: ticket (80 mm), carta, xml (certificado) o vacío para el PDF de la SAT. */
     public static function url_pdf($id, $formato = '')
     {
         return add_query_arg(array(
@@ -262,6 +325,9 @@ JS
             $d = Felcore_Documentos::uno($id);
             if (!$d) {
                 throw new Felcore_Error(__('Documento no encontrado.', 'felcore-fel'));
+            }
+            if ('xml' === $formato) {
+                self::entregar(Felcore_Documentos::xml($d), $d->autorizacion . '.xml', 'application/xml');
             }
             if ($propio) {
                 require_once __DIR__ . '/impresion.php';

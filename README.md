@@ -15,7 +15,8 @@ Plugin gratuito que emite la factura electrónica FEL de la SAT de Guatemala por
 - Punto de venta web (WooCommerce > Punto de venta): productos de la tienda, lector de código de barras, NIT con nombre, efectivo con vuelto y factura al momento.
 - Imprime cada factura o nota de crédito en ticket de 80 mm y en carta.
 - Envía la factura en PDF al comprador (WooCommerce > Ajustes > Correos electrónicos) y permite descargarla en «Mi cuenta».
-- Opcional: muestra en el checkout el nombre registrado en la SAT para el NIT escrito.
+- Consulta el nombre registrado en la SAT de un NIT o CUI con el botón «Consultar», en el pedido, el punto de venta y, si se activa, el checkout. Nunca consulta sin pulsarlo. Si el comprador escribe un NIT en el checkout y no lo consulta, el pedido queda sin FEL y el comercio puede emitirla desde el pedido.
+- Descarga del XML certificado desde el pedido, la lista de facturas y «Mi cuenta».
 - Si cambian los productos de un pedido ya facturado, lo avisa y, al confirmarlo, anula y emite otra factura con el pedido actual.
 - Factura cambiaria para ventas al crédito, desde el pedido, con condiciones, calendario de pagos y espacio para firmas en la impresión.
 - Factura de exportación para envíos fuera de Guatemala (solo con conexión por token).

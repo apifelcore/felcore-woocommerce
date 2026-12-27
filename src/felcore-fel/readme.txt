@@ -24,7 +24,8 @@ Issues the FEL electronic invoice required by SAT, the Guatemalan tax authority,
 * Web point of sale inside WordPress: your store products, barcode scanner support, cash change and instant invoicing.
 * Prints every invoice and credit note as an 80 mm receipt or a letter-size page.
 * Emails the invoice PDF to the buyer (WooCommerce > Settings > Emails) and lets customers download it from My account.
-* Optional: shows the name registered at SAT for the NIT typed at checkout.
+* Look up the name registered at SAT for a NIT or CUI with a button, in the order, the point of sale and, optionally, the checkout. An order whose buyer typed a NIT without looking it up is not invoiced automatically; you can issue the invoice from the order.
+* Download the certified XML from the order, the invoice list and My account.
 * If the products of an invoiced order change, it warns you and, once you confirm, cancels the invoice and issues a new one.
 * Credit sales invoice (factura cambiaria) with payment schedule and signature lines on the printed copy.
 * Export invoice for orders shipped outside Guatemala (API token connection only).
@@ -43,7 +44,8 @@ This plugin connects to the FELCORE API (https://apifelcore.com/api), which cert
 * When connecting: the email and password of the FELCORE account, or an API token and the issuer NIT, and a random identifier of the installation. The password is not stored.
 * When issuing an invoice: the buyer's NIT or CUI, billing address, order number, and the products, quantities, prices and discounts.
 * For an export invoice: the buyer's passport or foreign ID, name, and shipping address and country, plus the exporter details from the settings.
-* When a cashier enters a NIT or CUI in the point of sale, or a buyer enters it at checkout and that option is enabled: that number, to get the name registered at SAT.
+* When someone presses "Consultar" next to a NIT or CUI in the order, the point of sale or, if that option is enabled, the checkout: that number, to get the name registered at SAT.
+* When an administrator plays the help video about SAT permissions: the video is loaded from apifelcore.com. Nothing is loaded before pressing play.
 * When issuing a credit note: the above for the refunded lines, the original invoice reference and the refund reason.
 * When checking, downloading or cancelling an invoice: its authorization number, the buyer's NIT or CUI and the cancellation reason.
 
@@ -82,7 +84,7 @@ They remain valid at SAT, and the plugin keeps its invoice table in your databas
 = 0.4.0 =
 * Create a FELCORE account from the plugin.
 * Invoice email with PDF, download from My account, invoice list, monthly summary and CSV.
-* Name registered at SAT at checkout, optional.
+* Name registered at SAT with a "Consultar" button, optional at checkout.
 * Invoices can be updated when the order products change.
 * Credit sales and export invoices.
 
