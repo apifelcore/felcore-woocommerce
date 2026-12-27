@@ -41,7 +41,7 @@ class Felcore_Panel
                 $en_curso = true;
             }
 
-            $tipo = $es_nota ? __('Nota de crédito', 'felcore-fel') : __('Factura', 'felcore-fel');
+            $tipo = Felcore_Documentos::nombre($d);
             echo '<p><strong>' . esc_html($tipo . ' · ' . ($estados[$d->estado] ?? $d->estado)) . '</strong>' . ($d->sandbox ? ' (' . esc_html__('prueba', 'felcore-fel') . ')' : '') . '<br>';
             echo 'Q' . esc_html(number_format($d->total / 100, 2)) . '<br>';
             if ($d->autorizacion) {
@@ -77,14 +77,11 @@ class Felcore_Panel
         } elseif (!$en_curso && (!$factura || in_array($factura->estado, array('failed', 'annulled'), true))) {
             $accion = 'emitir';
             $texto = __('Emitir factura', 'felcore-fel');
-            printf(
-                '<p><label for="felcore_nit">%s</label><input type="text" id="felcore_nit" name="felcore_nit" class="widefat" maxlength="20" value="%s" placeholder="CF"></p>',
-                esc_html__('NIT o CUI', 'felcore-fel'),
-                esc_attr($pedido->get_meta(Felcore_Pedido::NIT))
-            );
+            self::campos($pedido);
         } elseif (!$en_curso && 'issued' === $factura->estado) {
             $pendiente = Felcore_Cuadre::pendiente($pedido);
             if ('' !== $pendiente) {
+                self::campos($pedido);
                 printf(
                     '<p>%s</p><p><button type="submit" class="button" name="felcore_accion" value="cuadrar" onclick="return confirm(%s)">%s</button></p>',
                     esc_html($pendiente),
@@ -116,6 +113,63 @@ class Felcore_Panel
         }
     }
 
+    private static function campos($pedido)
+    {
+        printf(
+            '<p><label for="felcore_nit">%s</label><input type="text" id="felcore_nit" name="felcore_nit" class="widefat" maxlength="20" value="%s" placeholder="CF"></p>',
+            esc_html__('NIT o CUI', 'felcore-fel'),
+            esc_attr($pedido->get_meta(Felcore_Pedido::NIT))
+        );
+        if (Felcore_Pedido::exporta($pedido)) {
+            printf(
+                '<p><label for="felcore_extranjero">%s</label><input type="text" id="felcore_extranjero" name="felcore_extranjero" class="widefat" maxlength="18" value="%s" aria-describedby="felcore_ayuda_extranjero"></p><p class="description" id="felcore_ayuda_extranjero">%s</p>',
+                esc_html__('Pasaporte o ID extranjero', 'felcore-fel'),
+                esc_attr($pedido->get_meta(Felcore_Pedido::EXTRANJERO)),
+                esc_html__('Pedido de exportación: déjelo vacío para CF. Con NIT o CUI se factura como venta local.', 'felcore-fel')
+            );
+        }
+
+        $credito = $pedido->get_meta(Felcore_Pedido::CREDITO);
+        $hoy = new DateTimeImmutable('today', new DateTimeZone('America/Guatemala'));
+        printf(
+            '<p><label for="felcore_credito"><input type="checkbox" id="felcore_credito" name="felcore_credito" value="1" aria-controls="felcore_condiciones" %s> %s</label></p>',
+            checked(!empty($credito), true, false),
+            esc_html__('Venta al crédito (factura cambiaria)', 'felcore-fel')
+        );
+        echo '<div id="felcore_condiciones">';
+        printf(
+            '<p><label for="felcore_pagos">%s</label><input type="number" id="felcore_pagos" name="felcore_pagos" class="widefat" min="1" max="12" value="%d"></p>',
+            esc_html__('Número de pagos', 'felcore-fel'),
+            (int) ($credito['pagos'] ?? 1)
+        );
+        printf(
+            '<p><label for="felcore_abono">%s</label><input type="number" id="felcore_abono" name="felcore_abono" class="widefat" min="0" step="0.01" value="%s"></p>',
+            esc_html__('Pago inicial (Q)', 'felcore-fel'),
+            esc_attr(number_format(($credito['abono'] ?? 0) / 100, 2, '.', ''))
+        );
+        printf(
+            '<p><label for="felcore_vence">%s</label><input type="date" id="felcore_vence" name="felcore_vence" class="widefat" min="%s" value="%s"></p>',
+            esc_html__('Vence', 'felcore-fel'),
+            esc_attr($hoy->modify('+1 day')->format('Y-m-d')),
+            esc_attr($credito['vence'] ?? $hoy->modify('+30 days')->format('Y-m-d'))
+        );
+        echo '</div>';
+        // En solo lectura los campos se envían sin validar, incluso si la fecha ya pasó.
+        wp_print_inline_script_tag(<<<'JS'
+(function () {
+    const credito = document.getElementById('felcore_credito');
+    const condiciones = document.getElementById('felcore_condiciones');
+    function mostrar() {
+        condiciones.hidden = !credito.checked;
+        condiciones.querySelectorAll('input').forEach(campo => campo.readOnly = !credito.checked);
+    }
+    credito.addEventListener('change', mostrar);
+    mostrar();
+})();
+JS
+        );
+    }
+
     public static function guardar($pedido_id)
     {
         if (!isset($_POST['felcore_nonce']) || !wp_verify_nonce(sanitize_key($_POST['felcore_nonce']), 'felcore_panel')) {
@@ -125,14 +179,13 @@ class Felcore_Panel
         if (!$pedido || !current_user_can('edit_shop_orders')) {
             return;
         }
-        if (isset($_POST['felcore_nit'])) {
-            $nit = Felcore_Comprador::limpiar(wp_unslash($_POST['felcore_nit']));
-            if ($nit !== (string) $pedido->get_meta(Felcore_Pedido::NIT)) {
-                $pedido->update_meta_data(Felcore_Pedido::NIT, $nit);
-                $pedido->save();
-            }
-        }
         $accion = isset($_POST['felcore_accion']) ? sanitize_key($_POST['felcore_accion']) : '';
+        try {
+            self::guardar_datos($pedido);
+        } catch (Felcore_Error $e) {
+            Felcore_Ajustes::avisar($e->getMessage());
+            return;
+        }
         // El documento sobre el que se pulsó el botón: el pedido puede tener factura y notas de crédito.
         $d = isset($_POST['felcore_documento']) ? Felcore_Documentos::uno((int) $_POST['felcore_documento']) : null;
         $d = $d && (int) $d->pedido_id === (int) $pedido_id ? $d : null;
@@ -154,6 +207,36 @@ class Felcore_Panel
         } catch (Felcore_Error $e) {
             Felcore_Ajustes::avisar($e->getMessage());
         }
+    }
+
+    /** Datos del comprador y del crédito. Solo se cambian los campos que el panel mostró. */
+    private static function guardar_datos($pedido)
+    {
+        $texto = function ($campo) {
+            return isset($_POST[$campo]) ? sanitize_text_field(wp_unslash($_POST[$campo])) : '';
+        };
+        if (isset($_POST['felcore_nit'])) {
+            $pedido->update_meta_data(Felcore_Pedido::NIT, Felcore_Comprador::limpiar($texto('felcore_nit')));
+        }
+        if (isset($_POST['felcore_extranjero'])) {
+            $error = Felcore_Comprador::revisar_extranjero($texto('felcore_extranjero'));
+            if ($error) {
+                throw new Felcore_Error($error);
+            }
+            $pedido->update_meta_data(Felcore_Pedido::EXTRANJERO, Felcore_Comprador::limpiar_extranjero($texto('felcore_extranjero')));
+        }
+        if (isset($_POST['felcore_vence'])) {
+            if ('' !== $texto('felcore_credito')) {
+                $pedido->update_meta_data(Felcore_Pedido::CREDITO, array(
+                    'pagos' => (int) $texto('felcore_pagos'),
+                    'abono' => Felcore_Pedido::centavos($texto('felcore_abono')),
+                    'vence' => $texto('felcore_vence'),
+                ));
+            } else {
+                $pedido->delete_meta_data(Felcore_Pedido::CREDITO);
+            }
+        }
+        $pedido->save();
     }
 
     /** $formato: ticket (80 mm), carta o vacío para el PDF de la SAT. */
@@ -187,10 +270,16 @@ class Felcore_Panel
         } catch (Felcore_Error $e) {
             wp_die(esc_html($e->getMessage()), '', array('back_link' => true));
         }
+        self::entregar($pdf, $d->autorizacion . ($propio ? '-' . $formato : '') . '.pdf', 'application/pdf', $propio);
+    }
+
+    /** Envía un archivo al navegador y termina. */
+    public static function entregar($contenido, $nombre, $tipo, $en_linea = false)
+    {
         nocache_headers();
-        header('Content-Type: application/pdf');
-        header('Content-Disposition: ' . ($propio ? 'inline' : 'attachment') . '; filename="' . sanitize_file_name($d->autorizacion . ($propio ? '-' . $formato : '')) . '.pdf"');
-        echo $pdf; // phpcs:ignore WordPress.Security.EscapeOutput -- contenido binario del PDF.
+        header('Content-Type: ' . $tipo);
+        header('Content-Disposition: ' . ($en_linea ? 'inline' : 'attachment') . '; filename="' . sanitize_file_name($nombre) . '"');
+        echo $contenido; // phpcs:ignore WordPress.Security.EscapeOutput -- contenido de un archivo, no HTML.
         exit;
     }
 }

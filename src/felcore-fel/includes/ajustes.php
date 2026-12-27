@@ -78,10 +78,26 @@ class Felcore_Ajustes
                     break;
                 case 'guardar':
                     $momento = $texto('momento');
+                    $exportacion = Felcore_Conexion::ajustes()['exportacion'];
+                    // Con la conexión por cuenta esos campos no se muestran: se conserva lo guardado.
+                    if (isset($_POST['exportacion_lugar'])) {
+                        $exportacion = array(
+                            'activa' => '' !== $texto('exportacion_activa'),
+                            'lugar' => mb_substr($texto('exportacion_lugar'), 0, 150),
+                            'incoterm' => in_array($texto('exportacion_incoterm'), Felcore_Pedido::INCOTERMS, true) ? $texto('exportacion_incoterm') : 'DAP',
+                            'nombre' => mb_substr($texto('exportacion_nombre'), 0, 70),
+                            'codigo' => mb_substr($texto('exportacion_codigo'), 0, 17),
+                        );
+                        if ($exportacion['activa'] && '' === $exportacion['lugar']) {
+                            throw new Felcore_Error(__('Escriba el lugar de expedición para activar la factura de exportación.', 'felcore-fel'));
+                        }
+                    }
                     update_option('felcore_ajustes', array(
                         'activa' => '' !== $texto('activa'),
                         'momento' => in_array($momento, array('crear', 'pago', 'completar', 'manual'), true) ? $momento : 'pago',
                         'establecimiento' => max(1, (int) $texto('establecimiento')),
+                        'nombre' => '' !== $texto('nombre'),
+                        'exportacion' => $exportacion,
                     ));
                     self::avisar(__('Ajustes guardados.', 'felcore-fel'), 'success');
                     break;
@@ -233,7 +249,47 @@ class Felcore_Ajustes
         } else {
             printf('<input type="number" min="1" id="felcore_establecimiento" name="establecimiento" class="small-text" value="%d">', (int) $a['establecimiento']);
         }
-        echo '</td></tr></table>';
+        printf(
+            '</td></tr><tr><th scope="row">%s</th><td><label for="felcore_nombre"><input type="checkbox" id="felcore_nombre" name="nombre" value="1" %s> %s</label><p class="description">%s</p></td></tr></table>',
+            esc_html__('NIT del comprador', 'felcore-fel'),
+            checked($a['nombre'], true, false),
+            esc_html__('Mostrar en el checkout el nombre registrado en la SAT', 'felcore-fel'),
+            esc_html__('Ayuda al comprador a confirmar su NIT. Cada consulta usa una solicitud de su plan; el mismo número no se consulta de nuevo en 24 horas.', 'felcore-fel')
+        );
+
+        echo '<h2>' . esc_html__('Factura de exportación', 'felcore-fel') . '</h2>';
+        if ('token' === $d['tipo']) {
+            $e = $a['exportacion'];
+            printf(
+                '<table class="form-table" role="presentation"><tr><th scope="row">%s</th><td><label for="felcore_exportacion_activa"><input type="checkbox" id="felcore_exportacion_activa" name="exportacion_activa" value="1" %s> %s</label><p class="description">%s</p></td></tr>',
+                esc_html__('Estado', 'felcore-fel'),
+                checked($e['activa'], true, false),
+                esc_html__('Emitir factura de exportación en los pedidos que se envían fuera de Guatemala', 'felcore-fel'),
+                esc_html__('Se usa con consumidor final o pasaporte. Si el comprador proporciona NIT o CUI, se emite una factura local.', 'felcore-fel')
+            );
+            printf(
+                '<tr><th scope="row"><label for="felcore_exportacion_lugar">%s</label></th><td><input type="text" id="felcore_exportacion_lugar" name="exportacion_lugar" class="regular-text" maxlength="150" value="%s"></td></tr>',
+                esc_html__('Lugar de expedición', 'felcore-fel'),
+                esc_attr($e['lugar'])
+            );
+            echo '<tr><th scope="row"><label for="felcore_exportacion_incoterm">' . esc_html__('Incoterm', 'felcore-fel') . '</label></th><td><select id="felcore_exportacion_incoterm" name="exportacion_incoterm">';
+            foreach (Felcore_Pedido::INCOTERMS as $incoterm) {
+                printf('<option value="%s" %s>%s</option>', esc_attr($incoterm), selected($e['incoterm'], $incoterm, false), esc_html($incoterm));
+            }
+            echo '</select></td></tr>';
+            printf(
+                '<tr><th scope="row"><label for="felcore_exportacion_nombre">%s</label></th><td><input type="text" id="felcore_exportacion_nombre" name="exportacion_nombre" class="regular-text" maxlength="70" value="%s"></td></tr>',
+                esc_html__('Nombre del exportador (opcional)', 'felcore-fel'),
+                esc_attr($e['nombre'])
+            );
+            printf(
+                '<tr><th scope="row"><label for="felcore_exportacion_codigo">%s</label></th><td><input type="text" id="felcore_exportacion_codigo" name="exportacion_codigo" maxlength="17" value="%s"></td></tr></table>',
+                esc_html__('Código de exportador (opcional)', 'felcore-fel'),
+                esc_attr($e['codigo'])
+            );
+        } else {
+            echo '<p>' . esc_html__('Por ahora la factura de exportación solo está disponible al conectar la tienda con un token de API.', 'felcore-fel') . '</p>';
+        }
         submit_button();
         echo '</form><hr>';
         self::abrir('desconectar');

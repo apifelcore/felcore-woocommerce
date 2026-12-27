@@ -72,6 +72,8 @@ class Felcore_Documentos
             anulacion_enviada tinyint(1) NOT NULL DEFAULT 0,
             tras_anular varchar(10) NOT NULL DEFAULT '',
             revision tinyint(1) NOT NULL DEFAULT 0,
+            huella varchar(32) NOT NULL DEFAULT '',
+            correo_enviado datetime DEFAULT NULL,
             creado datetime NOT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY pedido_seq (pedido_id,seq),
@@ -125,7 +127,9 @@ class Felcore_Documentos
             $error = $e->getMessage();
         }
         $valores = array(
-            'receptor' => (string) ($cuerpo['nit_receptor'] ?? $cuerpo['cui_receptor'] ?? ''),
+            'tipo' => isset($cuerpo['periodos']) ? 'FCAM' : 'FACT',
+            'huella' => Felcore_Pedido::huella($pedido),
+            'receptor' => (string) ($cuerpo['nit_receptor'] ?? $cuerpo['cui_receptor'] ?? $cuerpo['id_extranjero_receptor'] ?? ''),
             'total' => Felcore_Pedido::restante($pedido, $reembolsos),
             'cuerpo' => (string) wp_json_encode($cuerpo),
             'reembolsos' => implode(',', array_keys($reembolsos)),
@@ -156,7 +160,7 @@ class Felcore_Documentos
         /* translators: %s: número de pedido */
         $motivo = sprintf(__('Devolución del pedido %s', 'felcore-fel'), $pedido->get_order_number());
         // Receptor, dirección y establecimiento iguales a los de la factura, aunque el pedido haya cambiado.
-        $cuerpo = array_merge(json_decode($factura->cuerpo, true), array(
+        $cuerpo = array_merge(array_diff_key(json_decode($factura->cuerpo, true), array('periodos' => 0, 'abono' => 0, 'fecha_fin' => 0)), array(
             'items' => Felcore_Pedido::items_reembolso($pedido, $reembolso),
             'referencia' => array(
                 'numero_autorizacion' => $factura->autorizacion,
@@ -218,6 +222,13 @@ class Felcore_Documentos
         return null;
     }
 
+    /** La factura emitida del pedido, o null. */
+    public static function vigente($pedido_id)
+    {
+        $d = self::factura($pedido_id);
+        return $d && 'issued' === $d->estado ? $d : null;
+    }
+
     /** Fecha de emisión como AAAA-MM-DD. La SAT también la devuelve como «26-dic-2026». */
     private static function fecha($d)
     {
@@ -234,9 +245,35 @@ class Felcore_Documentos
         return (new DateTime($d->creado, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Guatemala'))->format('Y-m-d');
     }
 
-    private static function nombre($d)
+    public static function tipos()
     {
-        return 'NCRE' === $d->tipo ? __('Nota de crédito', 'felcore-fel') : __('Factura', 'felcore-fel');
+        return array(
+            'FACT' => __('Factura', 'felcore-fel'),
+            'FCAM' => __('Factura cambiaria', 'felcore-fel'),
+            'NCRE' => __('Nota de crédito', 'felcore-fel'),
+        );
+    }
+
+    public static function nombre($d)
+    {
+        return self::tipos()[$d->tipo] ?? $d->tipo;
+    }
+
+    public static function es_exportacion($d)
+    {
+        return isset(json_decode($d->cuerpo, true)['exportacion']);
+    }
+
+    /** Aparta el envío del correo: true solo para el primero, así no se manda dos veces. */
+    public static function tomar_correo($id)
+    {
+        global $wpdb;
+        return 1 === $wpdb->query($wpdb->prepare('UPDATE ' . self::tabla() . " SET correo_enviado = %s WHERE id = %d AND estado = 'issued' AND correo_enviado IS NULL", current_time('mysql', true), $id));
+    }
+
+    public static function anotar_correo($id, $enviado)
+    {
+        self::anotar($id, array('correo_enviado' => $enviado ? current_time('mysql', true) : null));
     }
 
     /** En cola y ya no hace falta: el pedido se canceló antes de emitir. */
@@ -279,7 +316,7 @@ class Felcore_Documentos
         return preg_match('/DatosGenerales\b[^>]*\bTipo="(\w+)"/', $xml, $p) ? $p[1] : '';
     }
 
-    /** Tipo certificado (FACT o FPEQ), leído del XML. */
+    /** Tipo certificado (FACT, FPEQ, FCAM o FCAP), leído del XML. */
     public static function consultar_tipo($d)
     {
         self::anotar($d->id, array('tipo_dte' => self::tipo_xml(self::xml($d))));
@@ -370,7 +407,7 @@ class Felcore_Documentos
         return $pdf;
     }
 
-    private static function tabla()
+    public static function tabla()
     {
         global $wpdb;
         return $wpdb->prefix . 'felcore_documentos';
@@ -431,7 +468,8 @@ class Felcore_Documentos
                 )), array('clave' => $d->clave)));
                 return;
             }
-            $r = Felcore_Conexion::llamar('POST', $nota ? '/fel/emitir-nota-credito' : '/fel/emitir-factura', array_merge($cuerpo, array('nit' => Felcore_Conexion::datos()['nit'])));
+            $rutas = array('NCRE' => '/fel/emitir-nota-credito', 'FCAM' => '/fel/emitir-factura-cambiaria', 'FACT' => '/fel/emitir-factura');
+            $r = Felcore_Conexion::llamar('POST', $rutas[$d->tipo], array_merge($cuerpo, array('nit' => Felcore_Conexion::datos()['nit'])));
             if (empty($r['data']['numero_autorizacion'])) {
                 throw new Felcore_Error(__('FELCORE respondió sin número de autorización.', 'felcore-fel'), 502, true);
             }
@@ -478,6 +516,7 @@ class Felcore_Documentos
 
     private static function emitida($d, $datos)
     {
+        $nota = 'NCRE' === $d->tipo;
         // Por token la emisión ya trae el XML; con cuenta se pide al imprimir.
         $xml = (string) ($datos['xml'] ?? '');
         $tipo = self::tipo_xml($xml);
@@ -488,7 +527,7 @@ class Felcore_Documentos
             'numero' => (string) ($datos['numero'] ?? $datos['numero_documento'] ?? ''),
             'fecha_emision' => (string) ($datos['fecha_emision'] ?? ''),
             'nombre_receptor' => (string) ($datos['nombre_receptor'] ?? ''),
-            'tipo_dte' => (string) ($datos['tipo_dte'] ?? $datos['tipo_documento'] ?? ($tipo ?: ('NCRE' === $d->tipo ? 'NCRE' : ''))),
+            'tipo_dte' => (string) ($datos['tipo_dte'] ?? $datos['tipo_documento'] ?? ($tipo ?: ($nota ? 'NCRE' : ''))),
             'error' => '',
         ));
         if ($paso) {
@@ -497,6 +536,9 @@ class Felcore_Documentos
                 . ($d->sandbox ? ' ' . __('Es una prueba: no llegó a la SAT.', 'felcore-fel') : ''));
             // El pedido pudo cancelarse o reembolsarse mientras se emitía.
             Felcore_Cuadre::programar($d->pedido_id);
+            if (!$nota) {
+                Felcore_Correo::encolar($d->id);
+            }
         }
     }
 
@@ -538,8 +580,10 @@ class Felcore_Documentos
             return;
         }
         $guatemala = new DateTimeZone('America/Guatemala');
-        $r = Felcore_Conexion::llamar('POST', '/fel/consultar-documentos', array(
-            'nit' => Felcore_Conexion::datos()['nit'], 'nit_receptor' => $d->receptor, 'tipo_operacion' => 'EMITIDOS',
+        // La consulta no admite un ID extranjero: se buscan todas las del periodo.
+        $receptor = 'CF' === $d->receptor || Felcore_Api::identificacion($d->receptor) ? array('nit_receptor' => $d->receptor) : array();
+        $r = Felcore_Conexion::llamar('POST', '/fel/consultar-documentos', $receptor + array(
+            'nit' => Felcore_Conexion::datos()['nit'], 'tipo_operacion' => 'EMITIDOS',
             'fecha_inicio' => (new DateTime($d->creado, new DateTimeZone('UTC')))->setTimezone($guatemala)->format('d-m-Y'),
             'fecha_fin' => (new DateTime('now', $guatemala))->format('d-m-Y'),
             'estado_dte' => 'VIGENTE', 'exigir_completo' => true,

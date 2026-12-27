@@ -633,12 +633,253 @@ foreach (array('factura' => dte(), 'larga' => dte('FACT', 60), 'nota' => dte('NC
 }
 comprobar('imprimir no gasta solicitudes', $antes === count($enviadas));
 
+echo "Correo y Mi cuenta\n";
+$correos = array();
+$bloqueo = null;
+add_filter('pre_wp_mail', function ($previo, $a) use (&$correos, &$bloqueo) {
+    foreach ((array) $a['attachments'] as $archivo) {
+        $a['contenido'] = file_get_contents($archivo);
+    }
+    $correos[] = $a;
+    return null === $bloqueo;
+}, 10, 2);
+$certificar = function ($p, $xml = null) {
+    responder(200, array('success' => true, 'data' => array('numero_autorizacion' => wp_generate_uuid4(), 'serie' => 'A', 'numero' => '7', 'xml' => $xml ?: dte())));
+    Felcore_Documentos::procesar(ultimo_en_curso($p)->id);
+    return Felcore_Documentos::factura($p->get_id());
+};
+$con_correo = function ($p) {
+    $p->set_billing_email('ana@example.com');
+    $p->set_billing_first_name('Ana');
+};
+$dueno = username_exists('ana') ?: wp_insert_user(array('user_login' => 'ana', 'user_pass' => wp_generate_password(), 'user_email' => 'ana@example.com', 'role' => 'customer'));
+$m = pedido(array(array('Libro', 1, 80, 80)), '16693949', $con_correo);
+$m->set_customer_id($dueno);
+$m->save();
+Felcore_Documentos::emitir($m);
+$d = $certificar($m);
+comprobar('emitir programa el correo aparte', as_has_scheduled_action('felcore_correo', array((int) $d->id)));
+Felcore_Correo::automatico($d->id);
+Felcore_Correo::automatico($d->id);
+comprobar('envía una sola vez, con el PDF adjunto', 1 === count($correos) && 'ana@example.com' === $correos[0]['to'] && 0 === strpos($correos[0]['contenido'], '%PDF-') && false !== strpos($correos[0]['message'], $d->autorizacion) && 0 === strpos($correos[0]['subject'], '[Prueba]'));
+comprobar('no deja el PDF en el servidor', !file_exists(((array) $correos[0]['attachments'])[0]));
+do_action('woocommerce_order_action_felcore_enviar_factura', wc_get_order($m->get_id()));
+comprobar('el comercio puede reenviarla', 2 === count($correos) && isset(apply_filters('woocommerce_order_actions', array(), $m)['felcore_enviar_factura']));
+$sin_correo = pedido(array(array('Libro', 1, 80, 80)));
+Felcore_Documentos::emitir($sin_correo);
+Felcore_Correo::automatico($certificar($sin_correo)->id);
+comprobar('sin correo del comprador no envía', 2 === count($correos) && null === ultimo($sin_correo)->correo_enviado);
+$falla = pedido(array(array('Libro', 1, 80, 80)), '', $con_correo);
+Felcore_Documentos::emitir($falla);
+$bloqueo = true;
+Felcore_Correo::automatico($certificar($falla)->id);
+$bloqueo = null;
+comprobar('un correo que falla no queda como enviado', null === ultimo($falla)->correo_enviado);
+WC()->mailer()->get_emails()['Felcore_Correo_Factura']->enabled = 'no';
+$antes = count($correos);
+Felcore_Correo::automatico(ultimo($falla)->id);
+comprobar('se puede desactivar', $antes === count($correos) && null === ultimo($falla)->correo_enviado);
+WC()->mailer()->get_emails()['Felcore_Correo_Factura']->enabled = 'yes';
+
+$ver = function () use ($m) {
+    ob_start();
+    Felcore_Cuenta::mostrar(wc_get_order($m->get_id()));
+    return ob_get_clean();
+};
+wp_set_current_user($dueno);
+$propio = $ver();
+$acciones = wc_get_account_orders_actions(wc_get_order($m->get_id()));
+wp_set_current_user(0);
+$anonimo = $ver();
+$otro_cliente = username_exists('beto') ?: wp_insert_user(array('user_login' => 'beto', 'user_pass' => wp_generate_password(), 'user_email' => 'beto@example.com', 'role' => 'customer'));
+wp_set_current_user($otro_cliente);
+$ajeno = $ver();
+$_GET = array('documento' => $d->id);
+add_filter('wp_die_handler', $detener = function () { return function ($mensaje) { throw new RuntimeException('detenido: ' . $mensaje); }; });
+try {
+    Felcore_Cuenta::descargar();
+    $descarga = 'entregada';
+} catch (RuntimeException $e) {
+    $descarga = $e->getMessage();
+}
+remove_filter('wp_die_handler', $detener);
+$_GET = array();
+comprobar('Mi cuenta: solo el dueño ve y descarga su factura', false !== strpos($propio, 'felcore_mi_factura') && isset($acciones['felcore_factura']) && '' === $anonimo . $ajeno && 0 === strpos($descarga, 'detenido'));
+wp_set_current_user(1);
+
+echo "Productos cambiados después de facturar\n";
+$agregar = function ($p, $nombre, $monto) {
+    $p = wc_get_order($p->get_id());
+    $i = new WC_Order_Item_Product();
+    $i->set_props(array('name' => $nombre, 'quantity' => 1, 'subtotal' => $monto, 'total' => $monto));
+    $p->add_item($i);
+    $p->calculate_totals(false);
+    $p->save();
+    return wc_get_order($p->get_id());
+};
+$n = pedido(array(array('Camisa', 2, 200, 200)), '16693949');
+Felcore_Documentos::emitir($n);
+$certificar($n);
+comprobar('sin cambios no hay nada pendiente', '' === Felcore_Cuadre::pendiente(wc_get_order($n->get_id())));
+$n = $agregar($n, 'Gorra', 50);
+$antes = count($enviadas);
+cuadrar($n);
+comprobar('agregar un producto se muestra y no anula solo', $antes === count($enviadas) && 'FACT:issued' === estados($n) && false !== strpos(Felcore_Cuadre::pendiente($n), 'productos cambiaron'));
+Felcore_Cuadre::ejecutar($n->get_id(), true);
+confirmar($n, array('success' => true));
+cuadrar($n);
+comprobar('a mano anula y emite por el pedido actual', 'FACT:annulled FACT:pending' === estados($n) && 25000 === (int) ultimo($n)->total && 2 === count(json_decode(ultimo($n)->cuerpo, true)['items']));
+$certificar($n);
+comprobar('y queda al día', '' === Felcore_Cuadre::pendiente(wc_get_order($n->get_id())));
+
+$n = pedido(array(array('Camisa', 2, 200, 200)), '16693949');
+Felcore_Documentos::emitir($n);
+$certificar($n);
+reembolsar($n, 100, 1);
+cuadrar($n);
+confirmar($n, array('success' => true, 'data' => array('numero_autorizacion' => wp_generate_uuid4(), 'serie' => 'C', 'numero' => '3', 'xml' => dte('NCRE'))));
+$n = $agregar($n, 'Gorra', 50);
+comprobar('con nota de crédito avisa que emitirá otra factura', false !== strpos(Felcore_Cuadre::pendiente($n), 'se emitirá otra'));
+Felcore_Cuadre::ejecutar($n->get_id(), true);
+confirmar($n, array('success' => true));
+cuadrar($n);
+confirmar($n, array('success' => true));
+cuadrar($n);
+comprobar('anula la nota, la factura y emite por lo que queda', 'FACT:annulled NCRE:annulled FACT:pending' === estados($n) && 15000 === (int) ultimo($n)->total);
+$certificar($n);
+
+echo "Factura cambiaria\n";
+$credito = function ($c) { return function ($p) use ($c) { $p->update_meta_data('_felcore_credito', $c + array('pagos' => 3, 'abono' => 5000, 'vence' => gmdate('Y-m-d', time() + 60 * DAY_IN_SECONDS))); }; };
+$rechaza = function ($c, $nit = '16693949') use ($credito) {
+    $p = pedido(array(array('Camisa', 1, 200, 200)), $nit, $credito($c));
+    return '' !== error_de(function () use ($p) { Felcore_Pedido::cuerpo($p); });
+};
+comprobar('exige NIT, vencimiento futuro, abono menor al total y pagos posibles', $rechaza(array(), '') && $rechaza(array('vence' => gmdate('Y-m-d', time() - DAY_IN_SECONDS))) && $rechaza(array('vence' => '2027-02-31')) && $rechaza(array('vence' => '')) && $rechaza(array('abono' => 20000)) && $rechaza(array('pagos' => 13)) && $rechaza(array('pagos' => 0)) && !$rechaza(array()));
+$n = pedido(array(array('Camisa', 2, 200, 200)), '16693949', $credito(array()));
+Felcore_Documentos::emitir($n);
+$cambiaria = str_replace('</dte:Totales>', '</dte:Totales><dte:Complementos><dte:Complemento><cfc:AbonosFacturaCambiaria xmlns:cfc="http://www.sat.gob.gt/dte/fel/CompCambiaria/0.1.0"><cfc:Abono><cfc:NumeroAbono>1</cfc:NumeroAbono><cfc:FechaVencimiento>2027-01-15</cfc:FechaVencimiento><cfc:MontoAbono>1225.5</cfc:MontoAbono></cfc:Abono><cfc:Abono><cfc:NumeroAbono>2</cfc:NumeroAbono><cfc:FechaVencimiento>2027-02-15</cfc:FechaVencimiento><cfc:MontoAbono>1225.5</cfc:MontoAbono></cfc:Abono></cfc:AbonosFacturaCambiaria></dte:Complemento></dte:Complementos>', dte('FCAM'));
+$d = $certificar($n, $cambiaria);
+$enviado = end($enviadas);
+comprobar('usa la ruta y las condiciones de la cambiaria', 'FCAM' === $d->tipo && 'FCAM' === $d->tipo_dte && '/fel/emitir-factura-cambiaria' === $enviado['url'] && 3 === $enviado['datos']['periodos'] && 50 == $enviado['datos']['abono']);
+reembolsar($n, 100, 1);
+$nota = cuadrar($n);
+comprobar('su nota de crédito no lleva condiciones de crédito', 'NCRE' === $nota->tipo && !array_intersect_key(json_decode($nota->cuerpo, true), array('periodos' => 1, 'abono' => 1, 'fecha_fin' => 1)));
+confirmar($n, array('success' => true, 'data' => array('numero_autorizacion' => wp_generate_uuid4(), 'serie' => 'C', 'numero' => '4')));
+$d->xml = $cambiaria;
+foreach (array('ticket', 'carta') as $formato) {
+    $pdf = Felcore_Impresion::pdf($d, $formato);
+    comprobar("$formato de cambiaria", 1 === preg_match_all('#/Type /Page\b#', $pdf));
+    if ($salida) {
+        file_put_contents("$salida/cambiaria-$formato.pdf", $pdf);
+    }
+}
+
+echo "Exportación\n";
+$exportacion = array('activa' => true, 'lugar' => 'Guatemala', 'incoterm' => 'FOB', 'nombre' => '', 'codigo' => '');
+update_option('felcore_ajustes', array('exportacion' => $exportacion) + $ajustes);
+$afuera = function ($id = '') {
+    return function ($p) use ($id) {
+        $p->set_address(array('first_name' => 'John', 'last_name' => 'Doe', 'address_1' => '1 Main St', 'city' => 'Miami', 'state' => 'FL', 'postcode' => '33101', 'country' => 'US'), 'billing');
+        $p->set_address(array('first_name' => 'John', 'last_name' => 'Doe', 'address_1' => '1 Main St', 'city' => 'Miami', 'state' => 'FL', 'postcode' => '33101', 'country' => 'US'), 'shipping');
+        $p->update_meta_data('_felcore_id_extranjero', $id);
+    };
+};
+$c = Felcore_Pedido::cuerpo(pedido(array(array('Café', 1, 3000, 3000)), '', $afuera('AB-123456')));
+comprobar('con pasaporte: complemento y sin límite de CF', 'AB-123456' === $c['id_extranjero_receptor'] && 'John Doe' === $c['nombre_receptor'] && !isset($c['nit_receptor']) && 'US' === $c['pais'] && 'FOB' === $c['exportacion']['incoterm'] && 'John Doe' === $c['exportacion']['nombre_consignatario'] && false !== strpos($c['exportacion']['direccion_consignatario'], 'Miami'));
+$c = Felcore_Pedido::cuerpo(pedido(array(array('Café', 1, 100, 100)), '', $afuera()));
+comprobar('sin identificación: CF con complemento', 'CF' === $c['nit_receptor'] && isset($c['exportacion']));
+comprobar('CF desde Q2,500 se rechaza también al exportar', '' !== error_de(function () use ($afuera) { Felcore_Pedido::cuerpo(pedido(array(array('Café', 1, 2500, 2500)), '', $afuera())); }));
+$c = Felcore_Pedido::cuerpo(pedido(array(array('Café', 1, 100, 100)), '16693949', $afuera('AB-123456')));
+comprobar('con NIT se factura como venta local', '16693949' === $c['nit_receptor'] && !isset($c['exportacion']) && !isset($c['id_extranjero_receptor']));
+$c = Felcore_Pedido::cuerpo(pedido(array(array('Café', 1, 100, 100)), '', function ($p) use ($afuera) { $afuera()($p); $p->set_created_via('felcore-pos'); }));
+comprobar('una venta de mostrador no es exportación', !isset($c['exportacion']));
+$n = pedido(array(array('Café', 2, 200, 200)), '', $afuera('AB-123456'));
+Felcore_Documentos::emitir($n);
+$certificar($n);
+reembolsar($n, 100, 1);
+cuadrar($n);
+comprobar('un reembolso parcial anula y emite de nuevo, sin nota', 'FACT:annulling' === estados($n));
+confirmar($n, array('success' => true));
+cuadrar($n);
+$c = json_decode(ultimo($n)->cuerpo, true);
+comprobar('la nueva conserva el complemento', 'AB-123456' === $c['id_extranjero_receptor'] && isset($c['exportacion']) && 10000 === (int) ultimo($n)->total);
+responder(504, array('success' => false));
+Felcore_Documentos::procesar(ultimo($n)->id);
+envejecer($n, 16);
+responder(200, array('success' => true, 'completo' => true, 'data' => array()));
+Felcore_Documentos::procesar(ultimo($n)->id);
+comprobar('verificar no envía el pasaporte, que la consulta no admite', !isset(end($enviadas)['datos']['nit_receptor']) && 'pending' === ultimo($n)->estado);
+$certificar($n);
+comprobar('checkout: el total exige identificarse', '' !== Felcore_Comprador::revisar_total('', 2500, '') && '' === Felcore_Comprador::revisar_total('', 2500, 'AB1') && '' !== Felcore_Comprador::revisar_extranjero('A/B'));
+$conexion = get_option('felcore_conexion');
+update_option('felcore_conexion', array('tipo' => 'cuenta') + $conexion);
+comprobar('con la conexión por cuenta no se intenta', !Felcore_Conexion::exportacion_activa());
+update_option('felcore_conexion', $conexion);
+update_option('felcore_ajustes', $ajustes);
+
+echo "Nombre en el checkout\n";
+update_option('felcore_ajustes', array('nombre' => true) + $ajustes);
+$wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_%felcore\\_%'");
+wp_cache_flush();
+wp_set_current_user(0);
+$consultar = function ($nit) {
+    $r = new WP_REST_Request('POST', '/felcore/v1/checkout/nombre');
+    $r['nit'] = $nit;
+    $r = Felcore_Comprador::nombre($r);
+    return array($r->get_status(), $r->get_data());
+};
+WC()->cart->empty_cart();
+comprobar('sin carrito no consulta', 403 === $consultar('16693949')[0]);
+WC()->cart->add_to_cart($taza->get_id());
+comprobar('un NIT mal escrito no gasta consulta', 422 === $consultar('16693948')[0]);
+responder(200, array('success' => true, 'data' => array('nombre' => 'PÉREZ LÓPEZ, ANA')));
+$consultar('1669394-9');
+comprobar('devuelve el nombre y lo guarda', 'PÉREZ LÓPEZ, ANA' === ($consultar('16693949')[1]['nombre'] ?? ''));
+responder(200, array('success' => true, 'data' => array('nombre' => '')));
+$antes = count($enviadas);
+$consultar('1234567890123');
+comprobar('un número que no existe se consulta una vez', 404 === $consultar('1234567890123')[0] && $antes + 1 === count($enviadas));
+responder(402, array('success' => false, 'message' => 'Sin saldo'));
+$r = $consultar('1234567890124');
+comprobar('los errores del comercio no se muestran al comprador', 503 === $r[0] && '' === $r[1]['mensaje']);
+for ($i = 0; $i < 25; $i++) {
+    if ($i < 17) {
+        responder(200, array('success' => true, 'data' => array('nombre' => 'X')));
+    }
+    $r = $consultar((string) (1234567800000 + $i));
+}
+comprobar('limita las consultas por visitante', 429 === $r[0]);
+WC()->cart->empty_cart();
+wp_set_current_user(1);
+update_option('felcore_ajustes', $ajustes);
+
+echo "Reportes\n";
+$wpdb->query("TRUNCATE {$wpdb->prefix}felcore_documentos");
+$fila = function ($datos) use ($wpdb) {
+    static $n = 0;
+    $wpdb->insert($wpdb->prefix . 'felcore_documentos', $datos + array('pedido_id' => ++$n + 900000, 'estado' => 'issued', 'estado_desde' => '2026-12-01 00:00:00', 'cuerpo' => '{"establecimiento":1}', 'reembolsos' => '', 'xml' => '', 'error' => '', 'creado' => '2026-12-15 12:00:00', 'sandbox' => 1, 'total' => 10000));
+};
+$fila(array('creado' => '2026-12-01 05:59:59'));
+$fila(array('creado' => '2026-12-01 06:00:00', 'nombre_receptor' => '=HYPERLINK("x")', 'receptor' => '16693949', 'numero' => '555'));
+$fila(array('tipo' => 'NCRE', 'total' => 2500));
+$fila(array('estado' => 'annulled'));
+$fila(array('estado' => 'failed'));
+$fila(array('estado' => 'uncertain'));
+$fila(array('sandbox' => 0, 'total' => 99900));
+$r = Felcore_Reportes::resumen('2026-12');
+comprobar('mes en hora de Guatemala; notas restan; anuladas y reales no suman', array('facturas' => 1, 'facturado' => 10000, 'notas' => 1, 'acreditado' => 2500, 'neto' => 7500, 'anuladas' => 1, 'pendientes' => 1, 'errores' => 1) === $r);
+comprobar('meses con documentos', array('2026-12', '2026-11') === Felcore_Reportes::meses());
+comprobar('filtra por estado, tipo y texto', 1 === Felcore_Reportes::contar(array('mes' => '2026-12', 'estado' => 'failed')) && 1 === Felcore_Reportes::contar(array('tipo' => 'NCRE')) && 1 === Felcore_Reportes::contar(array('buscar' => '555')) && 1 === Felcore_Reportes::contar(array('buscar' => '#900003')) && 0 === Felcore_Reportes::contar(array('buscar' => "' OR 1=1 -- ")) && 0 === Felcore_Reportes::contar(array('buscar' => '%')));
+$csv = Felcore_Reportes::csv(array('mes' => '2026-12'));
+comprobar('CSV con tildes, notas en negativo y sin fórmulas', 0 === strpos($csv, "\xEF\xBB\xBF") && 7 === substr_count($csv, "\r\n") + 1 && false !== strpos($csv, '"-25.00"') && false !== strpos($csv, '"\'=HYPERLINK(""x"")"'));
+
 echo "Pantallas\n";
 wp_set_current_user(1);
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 ob_start();
 Felcore_Ajustes::pagina();
-Felcore_Panel::mostrar($t);
+Felcore_Panel::mostrar($m);
+Felcore_Facturas::pagina();
 $html = ob_get_clean();
 comprobar('ajustes y panel sin exponer el token', false !== strpos($html, 'felcore_activa') && false !== strpos($html, 'Anular factura') && false === strpos($html, 'PRUEBA'));
 comprobar('no quedaron respuestas sin usar', !$GLOBALS['cola']);

@@ -3,7 +3,7 @@
  * Plugin Name: FELCORE FEL Guatemala for WooCommerce
  * Plugin URI: https://apifelcore.com/plugin/woocommerce
  * Description: Emite la factura electrónica FEL de la SAT de Guatemala por cada pedido de WooCommerce.
- * Version: 0.3.0
+ * Version: 0.4.0
  * Requires at least: 6.6
  * Requires PHP: 7.4
  * Requires Plugins: woocommerce
@@ -16,10 +16,10 @@
 
 defined('ABSPATH') || exit;
 
-define('FELCORE_FEL_VERSION', '0.3.0');
+define('FELCORE_FEL_VERSION', '0.4.0');
 defined('FELCORE_FEL_URL') || define('FELCORE_FEL_URL', 'https://apifelcore.com/api');
 
-foreach (array('api', 'conexion', 'documentos', 'pedido', 'cuadre', 'comprador', 'ajustes', 'panel', 'pos') as $felcore_archivo) {
+foreach (array('api', 'conexion', 'documentos', 'pedido', 'cuadre', 'comprador', 'correo', 'cuenta', 'reportes', 'facturas', 'ajustes', 'panel', 'pos') as $felcore_archivo) {
     require_once __DIR__ . '/includes/' . $felcore_archivo . '.php';
 }
 unset($felcore_archivo);
@@ -41,8 +41,11 @@ add_action('woocommerce_init', function () {
     Felcore_Pedido::iniciar();
     Felcore_Cuadre::iniciar();
     Felcore_Comprador::iniciar();
+    Felcore_Correo::iniciar();
+    Felcore_Cuenta::iniciar();
     Felcore_Pos::iniciar();
     if (is_admin()) {
+        Felcore_Facturas::iniciar();
         Felcore_Ajustes::iniciar();
         Felcore_Panel::iniciar();
     }

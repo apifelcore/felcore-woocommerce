@@ -7,6 +7,14 @@ class Felcore_Pedido
 {
     const NIT = '_felcore_nit';
 
+    /** Pasaporte u otro ID del comprador en una exportación. */
+    const EXTRANJERO = '_felcore_id_extranjero';
+
+    /** Venta al crédito: pagos, abono (centavos) y vence (AAAA-MM-DD). */
+    const CREDITO = '_felcore_credito';
+
+    const INCOTERMS = array('DAP', 'CFR', 'CIF', 'CIP', 'CPT', 'DAT', 'DDP', 'EXW', 'FAS', 'FCA', 'FOB', 'ZZZ');
+
     public static function iniciar()
     {
         add_action('woocommerce_order_status_changed', array(__CLASS__, 'cambio_estado'), 20, 4);
@@ -135,6 +143,97 @@ class Felcore_Pedido
         return $items;
     }
 
+    /** Resume las líneas del pedido: si cambia después de facturar, la factura ya no lo refleja. Los reembolsos no cuentan. */
+    public static function huella(WC_Order $pedido)
+    {
+        $lineas = array();
+        foreach ($pedido->get_items(array('line_item', 'shipping', 'fee')) as $id => $linea) {
+            $neto = self::centavos((float) $linea->get_total() + (float) $linea->get_total_tax());
+            $bruto = $linea instanceof WC_Order_Item_Product ? self::centavos((float) $linea->get_subtotal() + (float) $linea->get_subtotal_tax()) : $neto;
+            if ($bruto || $neto) {
+                $lineas[$id] = array($linea->get_name(), (float) $linea->get_quantity(), $bruto, $neto);
+            }
+        }
+        ksort($lineas);
+        return md5(wp_json_encode(array_values($lineas)));
+    }
+
+    private static function pais(WC_Order $pedido)
+    {
+        return strtoupper((string) ($pedido->get_shipping_country() ?: $pedido->get_billing_country()));
+    }
+
+    /** Exportación: está activada, se envía fuera de Guatemala y no es una venta de mostrador. */
+    public static function exporta(WC_Order $pedido)
+    {
+        $pais = self::pais($pedido);
+        return Felcore_Conexion::exportacion_activa() && Felcore_Pos::ORIGEN !== $pedido->get_created_via()
+            && 'GT' !== $pais && preg_match('/^[A-Z]{2}$/', $pais);
+    }
+
+    private static function exportacion(WC_Order $pedido, $hay_bienes)
+    {
+        $a = Felcore_Conexion::ajustes()['exportacion'];
+        $envio = array_filter($pedido->get_address('shipping')) ? 'shipping' : 'billing';
+        $d = $pedido->get_address($envio);
+        $pais = self::pais($pedido);
+        $direccion = implode(', ', array_filter(array($d['address_1'], $d['address_2'], $d['city'], $d['state'], $d['postcode'], html_entity_decode(WC()->countries->countries[$pais] ?? $pais, ENT_QUOTES, 'UTF-8'))));
+        return array('pais' => $pais, 'exportacion' => array_filter(array(
+            'lugar_expedicion' => mb_substr($a['lugar'], 0, 150),
+            'nombre_consignatario' => mb_substr(trim($d['first_name'] . ' ' . $d['last_name']) ?: ($d['company'] ?: self::comprador($pedido)), 0, 70),
+            'direccion_consignatario' => mb_substr($direccion, 0, 300),
+            'pais_consignatario' => $pais,
+            'incoterm' => $hay_bienes ? $a['incoterm'] : '',
+            /* translators: %s: número de pedido */
+            'otra_referencia' => sprintf(__('Pedido %s', 'felcore-fel'), $pedido->get_order_number()),
+            'nombre_exportador' => mb_substr($a['nombre'], 0, 70),
+            'codigo_exportador' => mb_substr($a['codigo'], 0, 17),
+        )));
+    }
+
+    private static function comprador(WC_Order $pedido)
+    {
+        return trim($pedido->get_formatted_billing_full_name()) ?: ($pedido->get_billing_company() ?: __('Comprador', 'felcore-fel'));
+    }
+
+    /** Condiciones de la factura cambiaria; vacío si el pedido no es al crédito. */
+    private static function credito(WC_Order $pedido, $total)
+    {
+        $c = $pedido->get_meta(self::CREDITO);
+        if (!is_array($c) || !$c) {
+            return array();
+        }
+        if ('' === Felcore_Comprador::limpiar($pedido->get_meta(self::NIT))) {
+            throw new Felcore_Error(__('La factura cambiaria exige el NIT o CUI del comprador.', 'felcore-fel'));
+        }
+        $guatemala = new DateTimeZone('America/Guatemala');
+        $vence = DateTime::createFromFormat('!Y-m-d', (string) $c['vence'], $guatemala);
+        $dias = $vence && $vence->format('Y-m-d') === $c['vence'] ? (int) (new DateTime('today', $guatemala))->diff($vence)->format('%r%a') : 0;
+        if ($dias < 1) {
+            throw new Felcore_Error(__('El vencimiento de la factura cambiaria debe ser posterior a hoy.', 'felcore-fel'));
+        }
+        if ($c['pagos'] < 1 || $c['pagos'] > 12 || $c['pagos'] > $dias) {
+            throw new Felcore_Error(__('La factura cambiaria admite de 1 a 12 pagos, con al menos un día entre ellos.', 'felcore-fel'));
+        }
+        if ($c['abono'] < 0 || $c['abono'] >= $total) {
+            throw new Felcore_Error(__('El pago inicial de la factura cambiaria debe ser menor que el total.', 'felcore-fel'));
+        }
+        return array('periodos' => (int) $c['pagos'], 'abono' => $c['abono'] / 100, 'fecha_fin' => $c['vence']);
+    }
+
+    /** Receptor: el NIT o CUI manda; sin él, una exportación usa el ID extranjero o CF. */
+    private static function receptor(WC_Order $pedido, $total, $exporta)
+    {
+        $id = $exporta ? (string) $pedido->get_meta(self::EXTRANJERO) : '';
+        if ('' !== $id) {
+            return array('id_extranjero_receptor' => $id, 'nombre_receptor' => mb_substr(self::comprador($pedido), 0, 255));
+        }
+        if ($exporta && $total >= Felcore_Api::LIMITE_CF) {
+            throw new Felcore_Error(__('Desde Q2,500.00 la SAT exige identificar al comprador. Ingrese su pasaporte o ID extranjero, o su NIT.', 'felcore-fel'));
+        }
+        return Felcore_Api::receptor($pedido->get_meta(self::NIT), $total);
+    }
+
     /** Factura por lo que queda del pedido después de los reembolsos indicados. */
     public static function cuerpo(WC_Order $pedido, $reembolsos = null)
     {
@@ -150,7 +249,10 @@ class Felcore_Pedido
         if ($reembolsos && $total <= 0) {
             throw new Felcore_Error(__('El pedido está cancelado, reembolsado o sin terminar.', 'felcore-fel'));
         }
-        $receptor = Felcore_Api::receptor($pedido->get_meta(self::NIT), $total);
+        $credito = self::credito($pedido, $total);
+        // Con NIT o CUI la venta al exterior se factura como local: la SAT no los admite en una exportación.
+        $exporta = !$credito && '' === Felcore_Comprador::limpiar($pedido->get_meta(self::NIT)) && self::exporta($pedido);
+        $receptor = self::receptor($pedido, $total, $exporta);
 
         $devuelto = array();
         // Reembolsos sin detalle: se reparten como descuento entre las líneas.
@@ -233,6 +335,6 @@ class Felcore_Pedido
             'establecimiento' => (int) Felcore_Conexion::ajustes()['establecimiento'],
             'direccion_receptor' => mb_substr($direccion ?: 'Ciudad', 0, 255),
             'items' => $items,
-        );
+        ) + $credito + ($exporta ? self::exportacion($pedido, in_array('B', array_column($items, 'tipo'), true)) : array());
     }
 }

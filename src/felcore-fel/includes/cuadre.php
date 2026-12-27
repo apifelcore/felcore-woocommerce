@@ -3,7 +3,8 @@
  * Mantiene lo facturado igual que el pedido después de emitir:
  * - Cancelado o reembolsado por completo: anula las notas de crédito y después la factura.
  * - Reembolso parcial con NIT o CUI: nota de crédito ligada a la factura.
- * - Reembolso parcial con CF o de un pequeño contribuyente, que no admiten nota de crédito: anula y emite por lo que queda.
+ * - Reembolso parcial con CF, de un pequeño contribuyente o de una exportación, que no admiten nota de crédito: anula y emite por lo que queda.
+ * - Productos agregados, quitados o cambiados: solo cuando lo pide una persona, anula y emite con el pedido actual.
  * Da un paso a la vez; al terminar cada documento se vuelve a revisar el pedido.
  */
 
@@ -70,6 +71,8 @@ class Felcore_Cuadre
                         unset($e);
                     }
                 }
+                // Lo pidió una persona: al anular la nota de crédito sigue con la factura.
+                $manual = $manual || 'rehacer' === $d->tras_anular;
                 // Después de emitir: si el proceso muere antes, la revisión periódica lo repite.
                 Felcore_Documentos::continuado($d->id);
             }
@@ -83,6 +86,9 @@ class Felcore_Cuadre
         }
         if (!$paso) {
             return;
+        }
+        if ('avisar' === $paso['accion']) {
+            throw new Felcore_Error(__('Los productos cambiaron después de facturar. Cuando termine de editar el pedido, pulse «Actualizar la factura».', 'felcore-fel'));
         }
         if ('nota' === $paso['accion']) {
             Felcore_Documentos::nota_credito($pedido, $paso['documento'], $paso['reembolso']);
@@ -108,12 +114,21 @@ class Felcore_Cuadre
             return sprintf(__('Hay un reembolso de Q%s sin nota de crédito.', 'felcore-fel'), number_format((float) $paso['reembolso']->get_amount(), 2))
                 . ('' === $paso['documento']->tipo_dte ? ' ' . __('Si el emisor es pequeño contribuyente, se anulará la factura y se emitirá otra por lo que queda.', 'felcore-fel') : '');
         }
+        if (in_array($paso['luego'], array('emitir', 'rehacer'), true) && self::cambio($pedido, Felcore_Documentos::factura($pedido->get_id()))) {
+            return __('Los productos cambiaron después de facturar. Se anulará la factura y se emitirá otra con el pedido actual.', 'felcore-fel');
+        }
         if ('emitir' === $paso['luego']) {
             return __('Hay un reembolso que la factura no refleja. Se anulará y se emitirá otra por lo que queda.', 'felcore-fel');
         }
         return 'NCRE' === $paso['documento']->tipo
             ? __('Hay una nota de crédito que ya no corresponde al pedido. Se anulará.', 'felcore-fel')
             : __('El pedido está cancelado o reembolsado por completo. Se anulará la factura.', 'felcore-fel');
+    }
+
+    /** Las facturas anteriores a la versión 0.4.0 no guardaron la huella: no se comparan. */
+    private static function cambio(WC_Order $pedido, $factura)
+    {
+        return $factura->huella && Felcore_Pedido::huella($pedido) !== $factura->huella;
     }
 
     private static function cerrado(WC_Order $pedido, $reembolsos)
@@ -156,6 +171,16 @@ class Felcore_Cuadre
             return $anular(sprintf(__('Pedido %s cancelado o reembolsado', 'felcore-fel'), $pedido->get_order_number()), '');
         }
 
+        if (self::cambio($pedido, $factura)) {
+            if (!$manual) {
+                // Puede estar a media edición: no se anula nada sin que alguien lo confirme.
+                return array('accion' => 'avisar');
+            }
+            /* translators: %s: número de pedido */
+            $paso = $anular(sprintf(__('Cambio en los productos del pedido %s', 'felcore-fel'), $pedido->get_order_number()), 'emitir');
+            return $notas ? array('luego' => 'rehacer') + $paso : $paso;
+        }
+
         $actuales = array_keys($reembolsos);
         $con_nota = array();
         foreach ($notas as $nota) {
@@ -170,7 +195,7 @@ class Felcore_Cuadre
         if (!$sobran && !$faltan) {
             return null;
         }
-        if ($sobran || 'CF' === $factura->receptor || in_array($factura->tipo_dte, array('FPEQ', 'FCAP'), true)) {
+        if ($sobran || 'CF' === $factura->receptor || Felcore_Documentos::es_exportacion($factura) || in_array($factura->tipo_dte, array('FPEQ', 'FCAP'), true)) {
             /* translators: %s: número de pedido */
             return $anular(sprintf(__('Devolución o cambio en el pedido %s', 'felcore-fel'), $pedido->get_order_number()), 'emitir');
         }

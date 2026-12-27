@@ -13,6 +13,12 @@ Plugin gratuito que emite la factura electrónica FEL de la SAT de Guatemala por
 - Si la SAT no responde a tiempo, comprueba si la factura existe antes de enviarla otra vez.
 - Punto de venta web (WooCommerce > Punto de venta): productos de la tienda, lector de código de barras, NIT con nombre, efectivo con vuelto y factura al momento.
 - Imprime cada factura o nota de crédito en ticket de 80 mm y en carta.
+- Envía la factura en PDF al comprador (WooCommerce > Ajustes > Correos electrónicos) y permite descargarla en «Mi cuenta».
+- Opcional: muestra en el checkout el nombre registrado en la SAT para el NIT escrito.
+- Si cambian los productos de un pedido ya facturado, lo avisa y, al confirmarlo, anula y emite otra factura con el pedido actual.
+- Factura cambiaria para ventas al crédito, desde el pedido, con condiciones, calendario de pagos y espacio para firmas en la impresión.
+- Factura de exportación para envíos fuera de Guatemala (solo con conexión por token).
+- WooCommerce > Facturas FEL: lista con filtros, resumen del mes y descarga en CSV.
 - Modo de prueba con facturas simuladas.
 
 Requiere WordPress 6.6, WooCommerce 9.1 y PHP 7.4 o posteriores. El plugin es gratuito; para emitir se necesita una cuenta y un plan de FELCORE.
@@ -25,10 +31,8 @@ Requiere WordPress 6.6, WooCommerce 9.1 y PHP 7.4 o posteriores. El plugin es gr
 
 ## Pendiente
 
-- Envío del PDF por correo, lista de facturas y descarga en «Mi cuenta».
-- Nombre registrado en la SAT al escribir el NIT en el checkout.
-- Productos agregados al pedido después de facturar.
-- Factura cambiaria, exportación y reportes.
+- Factura de exportación con la conexión por cuenta de FELCORE.
+- Aceptación electrónica de la factura cambiaria.
 
 ## Licencia
 

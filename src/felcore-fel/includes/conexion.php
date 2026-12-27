@@ -20,8 +20,16 @@ class Felcore_Conexion
     public static function ajustes()
     {
         return wp_parse_args(get_option('felcore_ajustes', array()), array(
-            'activa' => false, 'momento' => 'pago', 'establecimiento' => 1,
+            'activa' => false, 'momento' => 'pago', 'establecimiento' => 1, 'nombre' => false,
+            'exportacion' => array('activa' => false, 'lugar' => '', 'incoterm' => 'DAP', 'nombre' => '', 'codigo' => ''),
         ));
+    }
+
+    /** FELCORE solo admite el complemento de exportación con la conexión por token. */
+    public static function exportacion_activa()
+    {
+        $e = self::ajustes()['exportacion'];
+        return $e['activa'] && $e['lugar'] && 'token' === self::datos()['tipo'];
     }
 
     /** Una copia de la tienda en otro dominio (pruebas, migración) no debe emitir facturas reales. */
@@ -142,6 +150,9 @@ class Felcore_Conexion
     public static function nombre($nit)
     {
         $nombre = self::nombre_guardado($nit);
+        if (get_transient('felcore_sin_nombre_' . $nit)) {
+            throw new Felcore_Error(__('La SAT no encontró este NIT o CUI. Revise el número.', 'felcore-fel'), 404);
+        }
         if ('' === $nombre) {
             $d = self::datos();
             $receptor = Felcore_Api::identificacion($nit);
@@ -150,6 +161,7 @@ class Felcore_Conexion
                 : self::llamar('POST', '/fel/nombre-receptor', $receptor + array('nit' => $d['nit']), array('espera' => 30));
             $nombre = trim((string) ($r['data']['nombre'] ?? ''));
             if ('' === $nombre) {
+                set_transient('felcore_sin_nombre_' . $nit, 1, 10 * MINUTE_IN_SECONDS);
                 throw new Felcore_Error(__('La SAT no encontró este NIT o CUI. Revise el número.', 'felcore-fel'), 404);
             }
             set_transient('felcore_nombre_' . $nit, $nombre, DAY_IN_SECONDS);

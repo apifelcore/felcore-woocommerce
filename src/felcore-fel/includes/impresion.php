@@ -143,7 +143,15 @@ class Felcore_Impresion
         '4-1' => 'Exenta del IVA (art. 7 núm. 2 Ley del IVA)',
     );
 
-    const TIPOS = array('FACT' => 'FACTURA', 'FPEQ' => 'FACTURA PEQUEÑO CONTRIBUYENTE', 'NCRE' => 'NOTA DE CRÉDITO');
+    const TIPOS = array(
+        'FACT' => 'FACTURA', 'FPEQ' => 'FACTURA PEQUEÑO CONTRIBUYENTE',
+        'FCAM' => 'FACTURA CAMBIARIA', 'FCAP' => 'FACTURA CAMBIARIA PEQUEÑO CONTRIBUYENTE',
+        'NCRE' => 'NOTA DE CRÉDITO',
+    );
+
+    const NOTA_PAGO = 'Al vencimiento, pagar al emisor el saldo pendiente.';
+
+    const ACEPTACION = 'Acepto la presente factura cambiaria y declaro haber recibido a mi entera satisfacción las mercaderías y/o servicios detallados en la misma, obligándome a pagar incondicionalmente a la orden del emisor el saldo adeudado, en el lugar, fechas y condiciones de pago estipulados en este documento, de conformidad con los artículos 591 al 604 del Código de Comercio de Guatemala, Decreto 2-70 del Congreso de la República y sus reformas.';
 
     /** $formato: ticket o carta. */
     public static function pdf($d, $formato)
@@ -202,6 +210,23 @@ class Felcore_Impresion
             $frases[] = self::FRASES[$frase->getAttribute('TipoFrase') . '-' . $frase->getAttribute('CodigoEscenario')] ?? '';
         }
         $tipo = $v('DatosGenerales/@Tipo');
+        $credito = null;
+        if (in_array($tipo, array('FCAM', 'FCAP'), true)) {
+            $cuerpo = json_decode($d->cuerpo, true);
+            $dia = function ($iso) {
+                return preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $iso, $p) ? "$p[3]/$p[2]/$p[1]" : $iso;
+            };
+            $inicial = (float) ($cuerpo['abono'] ?? 0);
+            $credito = array('filas' => array_filter(array(
+                'Número de pagos:' => (string) ($cuerpo['periodos'] ?? ''),
+                'Pago inicial:' => $inicial > 0 ? $q($inicial) : '',
+                'Saldo a crédito:' => $q((float) $v('Totales/GranTotal') - $inicial),
+                'Vence:' => $dia((string) ($cuerpo['fecha_fin'] ?? '')),
+            )), 'abonos' => array());
+            foreach ($nodos('AbonosFacturaCambiaria/Abono') as $abono) {
+                $credito['abonos'][] = array($v('NumeroAbono', $abono), $dia($v('FechaVencimiento', $abono)), $q($v('MontoAbono', $abono)));
+            }
+        }
         $pedido = wc_get_order($d->pedido_id);
         return array(
             'comercial' => $v('Emisor/@NombreComercial') ?: $v('Emisor/@NombreEmisor'),
@@ -210,7 +235,8 @@ class Felcore_Impresion
             'direccion' => $v('DireccionEmisor/Direccion'),
             'establecimiento' => $v('Emisor/@CodigoEstablecimiento'),
             'titulo' => 'NCRE' === $tipo ? 'Nota de crédito' : 'Factura',
-            'tipo' => (self::TIPOS[$tipo] ?? $tipo) . ' ELECTRÓNICA EN LÍNEA (FEL)',
+            'credito' => $credito,
+            'tipo' => (self::TIPOS[$tipo] ?? $tipo) . ('SI' === $v('DatosGenerales/@Exp') ? ' DE EXPORTACIÓN' : '') . ' ELECTRÓNICA EN LÍNEA (FEL)',
             'aviso' => 'annulled' === $d->estado ? 'DOCUMENTO ANULADO' : ($d->sandbox ? 'PRUEBA: SIN VALIDEZ FISCAL' : ''),
             'serie' => $v('NumeroAutorizacion/@Serie') ?: $d->serie,
             'numero' => $v('NumeroAutorizacion/@Numero') ?: $d->numero,
@@ -333,6 +359,33 @@ class Felcore_Impresion
         }
         $par('TOTAL:', $t['total'], 11, true);
         $raya();
+        if ($t['credito']) {
+            $centro('CONDICIONES DE CRÉDITO', 8, true);
+            foreach ($t['credito']['filas'] as $etiqueta => $valor) {
+                $par($etiqueta, $valor);
+            }
+            if ($t['credito']['abonos']) {
+                $y += 3;
+                $centro('Calendario de pagos', 8, true);
+                $fila('No.', 'Vence', 'Monto', true);
+                foreach ($t['credito']['abonos'] as $abono) {
+                    $fila($abono[0], $abono[1], $abono[2]);
+                }
+            }
+            $centro(self::NOTA_PAGO, 7);
+            $raya();
+            $y = $pdf->texto(self::ACEPTACION, $x, $y, $w, 7) + 35;
+            $pdf->raya($x + 6 * self::MM, $y, $w - 12 * self::MM);
+            $y += 3;
+            $centro('Firma del aceptante');
+            foreach (array('Nombre:', 'DPI:', 'Fecha:') as $campo) {
+                $y += 7;
+                $pdf->texto($campo, $x, $y, 40, 8);
+                $pdf->raya($x + 40, $y + 9, $w - 40);
+                $y += 9.6;
+            }
+            $raya();
+        }
         foreach ($t['frases'] as $frase) {
             $centro($frase);
         }
@@ -425,7 +478,10 @@ class Felcore_Impresion
             $alto_notas += $pdf->alto($nota, $w - 28, 9) + 3;
         }
         $alto_pie = 16 + 92 + 2 * $pdf->alto($t['url'], $w, 9);
-        $cierre = 16 + 16 * count($t['impuestos']) + 32 + 20 + $alto_notas + 24 + $alto_pie;
+        $condiciones = $t['credito'] ? $t['credito']['filas'] : array();
+        $abonos = $t['credito'] ? $t['credito']['abonos'] : array();
+        $alto_credito = $t['credito'] ? 35 + 15 * (max(count($condiciones), count($abonos)) + 1) : 0;
+        $cierre = 16 + 16 * count($t['impuestos']) + 32 + 20 + ($alto_credito ? $alto_credito + 10 : 0) + $alto_notas + 24 + $alto_pie;
 
         $cabecera();
         $ultimo = count($t['items']) - 1;
@@ -452,10 +508,48 @@ class Felcore_Impresion
         $pdf->texto('TOTAL', 348, $y + 9, 70, 12, self::AZUL, true);
         $pdf->texto($t['total'], 420, $y + 7, 142, 15, self::AZUL, true, 'R');
         $y += 52;
+        if ($t['credito']) {
+            $pdf->caja($m, $y, $w, $alto_credito, self::LINEA);
+            $pdf->texto('CONDICIONES DE CRÉDITO', 54, $y + 10, 228, 10, self::AZUL, true);
+            $f = $y + 30;
+            foreach ($condiciones as $etiqueta => $valor) {
+                $pdf->texto($etiqueta, 54, $f, 110, 9, self::GRIS);
+                $pdf->texto($valor, 164, $f, 118, 9, self::TINTA, true, 'R');
+                $f += 15;
+            }
+            $pdf->texto(self::NOTA_PAGO, 54, $f, 228, 8, self::GRIS);
+            if ($abonos) {
+                $pdf->texto('Calendario de pagos', 310, $y + 10, 248, 10, self::AZUL, true);
+                foreach (array_merge(array(array('No.', 'Vence', 'Monto')), $abonos) as $i => $abono) {
+                    $pdf->texto($abono[0], 310, $y + 30 + 15 * $i, 36, 9, self::TINTA, !$i);
+                    $pdf->texto($abono[1], 346, $y + 30 + 15 * $i, 92, 9, self::TINTA, !$i);
+                    $pdf->texto($abono[2], 438, $y + 30 + 15 * $i, 120, 9, self::TINTA, !$i, 'R');
+                }
+                $pdf->raya(310, $y + 42, 248, self::LINEA);
+            }
+            $y += $alto_credito + 10;
+        }
         $pdf->caja($m, $y, $w, $alto_notas, self::LINEA);
         $n = $y + 11;
         foreach ($notas as $nota) {
             $n = $pdf->texto($nota, 54, $n, $w - 28, 9, self::GRIS) + 3;
+        }
+
+        if ($t['credito']) {
+            $y += $alto_notas + 20;
+            if ($y + $pdf->alto(self::ACEPTACION, $w, 9) + 105 + $alto_pie > $fin) {
+                $otra();
+            }
+            $y = $pdf->texto(self::ACEPTACION, $m, $y, $w, 9, self::TINTA) + 10;
+            foreach (array(array('Nombre:', $m, 80, 300), array('DPI:', 310, 332, 422), array('Fecha:', 432, 464, 572)) as $campo) {
+                $pdf->texto($campo[0], $campo[1], $y, $campo[2] - $campo[1], 9, self::TINTA);
+                $pdf->raya($campo[2], $y + 9, $campo[3] - $campo[2], self::GRIS);
+            }
+            $y += 75;
+            foreach (array(54 => 'Firma del emisor', 330 => 'Firma del aceptante') as $x => $firma) {
+                $pdf->raya($x, $y, 228, self::GRIS);
+                $pdf->texto($firma, $x, $y + 4, 228, 9, self::TINTA, false, 'C');
+            }
         }
 
         $y = $fin - $alto_pie;

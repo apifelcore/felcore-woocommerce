@@ -4,7 +4,7 @@ Tags: woocommerce, guatemala, fel, sat, factura electronica
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.3.0
+Stable tag: 0.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -22,6 +22,12 @@ Issues the FEL electronic invoice required by SAT, the Guatemalan tax authority,
 * If SAT does not answer in time, the plugin checks whether the invoice exists before sending it again.
 * Web point of sale inside WordPress: your store products, barcode scanner support, cash change and instant invoicing.
 * Prints every invoice and credit note as an 80 mm receipt or a letter-size page.
+* Emails the invoice PDF to the buyer (WooCommerce > Settings > Emails) and lets customers download it from My account.
+* Optional: shows the name registered at SAT for the NIT typed at checkout.
+* If the products of an invoiced order change, it warns you and, once you confirm, cancels the invoice and issues a new one.
+* Credit sales invoice (factura cambiaria) with payment schedule and signature lines on the printed copy.
+* Export invoice for orders shipped outside Guatemala (API token connection only).
+* Invoice list with filters, monthly summary and CSV download.
 * Test mode with simulated invoices.
 
 The plugin interface is in Spanish. Only orders in Guatemalan quetzales (GTQ) are invoiced.
@@ -34,7 +40,8 @@ This plugin connects to the FELCORE API (https://apifelcore.com/api), which cert
 
 * When connecting: the email and password of the FELCORE account, or an API token and the issuer NIT, and a random identifier of the installation. The password is not stored.
 * When issuing an invoice: the buyer's NIT or CUI, billing address, order number, and the products, quantities, prices and discounts.
-* When a cashier enters a NIT or CUI in the point of sale: that number, to get the name registered at SAT.
+* For an export invoice: the buyer's passport or foreign ID, name, and shipping address and country, plus the exporter details from the settings.
+* When a cashier enters a NIT or CUI in the point of sale, or a buyer enters it at checkout and that option is enabled: that number, to get the name registered at SAT.
 * When issuing a credit note: the above for the refunded lines, the original invoice reference and the refund reason.
 * When checking, downloading or cancelling an invoice: its authorization number, the buyer's NIT or CUI and the cancellation reason.
 
@@ -57,6 +64,12 @@ Yes. FELCORE issues the invoices with SAT.
 They remain valid at SAT, and the plugin keeps its invoice table in your database.
 
 == Changelog ==
+
+= 0.4.0 =
+* Invoice email with PDF, download from My account, invoice list, monthly summary and CSV.
+* Name registered at SAT at checkout, optional.
+* Invoices can be updated when the order products change.
+* Credit sales and export invoices.
 
 = 0.3.0 =
 * Web point of sale. 80 mm and letter-size printing.
